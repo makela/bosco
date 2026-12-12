@@ -112,6 +112,7 @@
             pkgs.tailwindcss_4
             pkgs.watchexec
             pkgs.just
+            pkgs.cargo-audit
             # For the pre-commit hook's photo location check
             pkgs.exiftool
           ];

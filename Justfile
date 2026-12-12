@@ -108,3 +108,7 @@ lint:
 # Every check of the flake, the release build too; the pre-push hook runs it
 check-all: check
     nix flake check -L
+
+# Check Cargo.lock against the RustSec advisory database
+audit:
+    cargo audit -f rust-web/Cargo.lock
