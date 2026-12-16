@@ -121,6 +121,10 @@ pub fn html(locale: Locale, invoice: &Invoice, payment_instruction: Option<&str>
                 }
             }
         }
+        @if let Some(point) = &invoice.pickup_point {
+            h2 { (t(Text::PickupPoint)) }
+            @for line in point.lines() { p { (line) } }
+        }
         h2 { (t(Text::PaymentInstructions)) }
         @if let Some(text) = payment_instruction { (markdown(text)) }
     }
@@ -156,6 +160,12 @@ pub fn plain(locale: Locale, invoice: &Invoice, payment_instruction: Option<&str
         }
     }
     out += &format!("\n{}: {}\n", t(Text::Total), money(locale, invoice.total));
+    if let Some(point) = &invoice.pickup_point {
+        out += &format!("\n{}\n\n", t(Text::PickupPoint));
+        for line in point.lines() {
+            out += &format!("{line}\n");
+        }
+    }
     out += &format!("\n{}\n", t(Text::PaymentInstructions));
     if let Some(text) = payment_instruction {
         out += &format!("\n{}\n", text.trim());
@@ -166,7 +176,7 @@ pub fn plain(locale: Locale, invoice: &Invoice, payment_instruction: Option<&str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{Customer, Order, OrderLine, Producer, Product};
+    use crate::db::{Customer, Order, OrderLine, PickupPoint, Producer, Product};
     use uuid::Uuid;
 
     fn invoice() -> Invoice {
@@ -214,6 +224,7 @@ mod tests {
                 ],
             )],
             total: 8130,
+            pickup_point: None,
         }
     }
 
@@ -262,6 +273,31 @@ mod tests {
              Maksuohjeet\n\
              \n\
              Maksa tilille **FI12 3456**\n"
+        );
+    }
+
+    #[test]
+    fn says_where_to_collect_the_order() {
+        let mut invoice = invoice();
+        invoice.pickup_point = Some(PickupPoint {
+            id: Uuid::nil(),
+            name: "Turku".into(),
+            details: "Esimerkkikatu 1\r\n\r\nSoita ovikelloa".into(),
+            enabled: true,
+        });
+        let html = html(Locale::En, &invoice, None).into_string();
+        assert!(
+            html.contains(
+                "<h2>Pickup point</h2><p>Turku</p><p>Esimerkkikatu 1</p><p>Soita ovikelloa</p><h2>Payment"
+            ),
+            "{html}"
+        );
+        let text = plain(Locale::Fi, &invoice, None);
+        assert!(
+            text.contains(
+                "\n\nNoutopaikka\n\nTurku\nEsimerkkikatu 1\nSoita ovikelloa\n\nMaksuohjeet\n"
+            ),
+            "{text}"
         );
     }
 

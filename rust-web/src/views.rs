@@ -7,7 +7,7 @@ use maud::{DOCTYPE, Markup, PreEscaped, html};
 use pulldown_cmark::{Event, Parser};
 use uuid::Uuid;
 
-use crate::db::{Customer, Invoice, NewCustomer, Producer, Product, WelcomeMessage};
+use crate::db::{Customer, Invoice, NewCustomer, PickupPoint, Producer, Product, WelcomeMessage};
 use crate::l10n::{Locale, Text};
 use crate::{Flash, Site};
 
@@ -156,6 +156,48 @@ impl CustomerForm {
     }
 }
 
+/// Where the order is collected: the open points, the one chosen and, when
+/// the choice wasn't accepted, why. A single point isn't asked about, only
+/// shown, and without any the form says nothing of it.
+#[derive(Debug, Default)]
+pub struct Pickup {
+    pub open: Vec<PickupPoint>,
+    pub chosen: Option<Uuid>,
+    pub error: Option<Text>,
+}
+
+impl Pickup {
+    /// An empty form's: nothing is chosen for the customer, so that nobody's
+    /// order goes to another city unnoticed
+    pub fn new(open: Vec<PickupPoint>) -> Self {
+        Self {
+            open,
+            ..Self::default()
+        }
+    }
+
+    /// A sent form's, with `sent` in its field. The points can change while
+    /// the customer fills in the form: then it's shown again with those
+    /// there are now, instead of an order to a point they didn't see.
+    pub fn sent(open: Vec<PickupPoint>, sent: Option<&str>) -> Self {
+        let sent = sent.filter(|id| !id.is_empty());
+        let chosen = sent
+            .and_then(|id| Uuid::parse_str(id).ok())
+            .filter(|id| open.iter().any(|point| point.id == *id));
+        let error = match chosen {
+            Some(_) => None,
+            None if open.is_empty() => None,
+            None if sent.is_none() && open.len() > 1 => Some(Text::PickupPointRequired),
+            None => Some(Text::PickupPointsChanged),
+        };
+        Self {
+            open,
+            chosen,
+            error,
+        }
+    }
+}
+
 /// The order form, empty or as it was sent when something has to be fixed
 pub struct OrderForm<'a> {
     /// Where it's sent: `/CreateOrder`, or the admin's
@@ -164,6 +206,7 @@ pub struct OrderForm<'a> {
     pub products: &'a [Product],
     pub quantities: &'a HashMap<Uuid, i64>,
     pub form: &'a CustomerForm,
+    pub pickup: &'a Pickup,
     /// Ordered products that can no longer be ordered
     pub unavailable: &'a [Product],
     pub no_products_selected: bool,
@@ -203,6 +246,7 @@ pub fn order_form(site: &Site, order: &OrderForm) -> Markup {
                     }
                 }
             }
+            (pickup_field(site, order.pickup))
             (customer_field(site, order.form, "firstName", Text::FirstName, "given-name"))
             (customer_field(site, order.form, "lastName", Text::LastName, "family-name"))
             (customer_field(site, order.form, "billingName", Text::BillingName, "organization"))
@@ -220,6 +264,45 @@ pub fn order_form(site: &Site, order: &OrderForm) -> Markup {
             (honeypot_field(site))
             input type="submit" value=(t(Text::Submit));
         }
+    }
+}
+
+/// The choice of the pickup point, see `Pickup`
+fn pickup_field(site: &Site, pickup: &Pickup) -> Markup {
+    let t = |text: Text| text.text(site.locale);
+    let details = |point: &PickupPoint| {
+        html! { @for line in point.lines().skip(1) { span.pickup-detail { (line) } } }
+    };
+    let error = html! {
+        @if let Some(error) = pickup.error {
+            div.invalid-feedback { (t(error)) }
+        }
+    };
+    match pickup.open.as_slice() {
+        [] => html! {},
+        [point] => html! {
+            div.pickup-points #pickup-points {
+                p.pickup-title { (t(Text::PickupPoint)) }
+                div.pickup-point {
+                    input type="hidden" name="pickupPoint" value=(point.id);
+                    div { span.pickup-name { (point.name) } (details(point)) }
+                }
+                (error)
+            }
+        },
+        points => html! {
+            div.pickup-points #pickup-points role="radiogroup" aria-labelledby="pickup-title" {
+                p.pickup-title #pickup-title { (t(Text::PickupPointQuestion)) }
+                @for point in points {
+                    label.pickup-point {
+                        input type="radio" name="pickupPoint" value=(point.id) required
+                            checked[pickup.chosen == Some(point.id)];
+                        span { span.pickup-name { (point.name) } (details(point)) }
+                    }
+                }
+                (error)
+            }
+        },
     }
 }
 
@@ -427,6 +510,12 @@ pub fn invoice(site: &Site, invoice: &Invoice, payment_instruction: Option<&str>
                 tbody { (invoice_rows(site, invoice)) }
             }
         }
+        @if let Some(point) = &invoice.pickup_point {
+            h2 { (t(Text::PickupPoint)) }
+            p #pickup-point {
+                @for (i, line) in point.lines().enumerate() { @if i > 0 { br; } (line) }
+            }
+        }
         @match (order.paid_at, order.cancelled_at) {
             (None, None) => {
                 h2 { (t(Text::PaymentInstructions)) }
@@ -475,6 +564,36 @@ mod tests {
         assert_eq!(money(Locale::En, 5), "€0.05");
         assert_eq!(money(Locale::En, 100_050), "€1000.50");
         assert_eq!(money(Locale::En, -1010), "-€10.10");
+    }
+
+    #[test]
+    fn the_pickup_point_is_one_the_customer_saw() {
+        let point = |n: u128| PickupPoint {
+            id: Uuid::from_u128(n),
+            name: n.to_string(),
+            details: String::new(),
+            enabled: true,
+        };
+        let sent = |open: &[u128], id: Option<&str>| {
+            let pickup = Pickup::sent(open.iter().map(|n| point(*n)).collect(), id);
+            (pickup.chosen.map(|id| id.as_u128()), pickup.error)
+        };
+        let one = Uuid::from_u128(1).to_string();
+        let one = Some(one.as_str());
+        assert_eq!(sent(&[1, 2], one), (Some(1), None));
+        assert_eq!(sent(&[1], one), (Some(1), None));
+        assert_eq!(sent(&[], None), (None, None));
+        // Closed meanwhile, for another or for none
+        let changed = Some(Text::PickupPointsChanged);
+        assert_eq!(sent(&[2], one), (None, changed));
+        assert_eq!(sent(&[2, 3], one), (None, changed));
+        assert_eq!(sent(&[], one), (None, None));
+        // Opened meanwhile, or nothing chosen
+        assert_eq!(sent(&[1], None), (None, changed));
+        let required = Some(Text::PickupPointRequired);
+        assert_eq!(sent(&[1, 2], None), (None, required));
+        assert_eq!(sent(&[1, 2], Some("")), (None, required));
+        assert_eq!(sent(&[1, 2], Some("nonsense")), (None, changed));
     }
 
     #[test]

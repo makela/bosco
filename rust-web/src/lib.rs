@@ -11,6 +11,7 @@ pub mod admin_customers;
 pub mod admin_forms;
 pub mod admin_orders;
 pub mod admin_password;
+pub mod admin_pickup_points;
 pub mod admin_producers;
 pub mod admin_products;
 pub mod admin_texts;
@@ -47,7 +48,7 @@ use uuid::Uuid;
 
 use crate::db::NewCustomer;
 use crate::l10n::{Locale, Text};
-use crate::views::{CustomerForm, HONEYPOT, OrderForm};
+use crate::views::{CustomerForm, HONEYPOT, OrderForm, Pickup};
 
 /// What's the same on every page of an instance
 #[derive(Debug, Clone)]
@@ -292,6 +293,15 @@ pub(crate) fn quantities(params: &Params, products: &[db::Product]) -> Option<Ha
     Some(quantities)
 }
 
+/// The pickup point of a sent order form, checked against those open now
+pub(crate) async fn pickup_from(state: &AppState, params: &Params) -> Result<Pickup> {
+    let open = db::open_pickup_points(&state.db).await?;
+    Ok(Pickup::sent(
+        open,
+        params.get("pickupPoint").map(String::as_str),
+    ))
+}
+
 /// An order needs the whole address; the last name is optional, for the few
 /// who have only one name
 pub(crate) const ORDER_CHECKS: &[FieldCheck] = &[
@@ -336,6 +346,7 @@ async fn new_order(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Re
             products: &products,
             quantities: &HashMap::new(),
             form: &CustomerForm::new_order(),
+            pickup: &Pickup::new(db::open_pickup_points(&state.db).await?),
             unavailable: &[],
             no_products_selected: false,
         },
@@ -383,7 +394,12 @@ async fn create_order(
     let no_products_selected = lines.is_empty() && unavailable.is_empty();
 
     let form = check(customer_from(&params), ORDER_CHECKS);
-    if !form.errors.is_empty() || !unavailable.is_empty() || no_products_selected {
+    let pickup = pickup_from(&state, &params).await?;
+    if !form.errors.is_empty()
+        || pickup.error.is_some()
+        || !unavailable.is_empty()
+        || no_products_selected
+    {
         let shown: HashMap<Uuid, i64> = lines.iter().map(|(p, q)| (p.id, *q)).collect();
         let content = views::order_form(
             &site,
@@ -393,13 +409,14 @@ async fn create_order(
                 products: &products,
                 quantities: &shown,
                 form: &form,
+                pickup: &pickup,
                 unavailable: &unavailable,
                 no_products_selected,
             },
         );
         return Ok(page(&site, &headers, StatusCode::OK, &content));
     }
-    let order_id = db::create_order(&state.db, &form.customer, &lines, true).await?;
+    let order_id = db::create_order(&state.db, &form.customer, &lines, pickup.chosen, true).await?;
     Ok(redirect_with(
         Flash::OrderSent,
         &format!("/ShowOrder?orderId={order_id}"),
@@ -673,6 +690,30 @@ pub fn app(state: Arc<AppState>) -> Router {
             delete(admin_products::delete).post(admin_products::delete_by_post),
         )
         .route(
+            "/admin/PickupPoints",
+            get(admin_pickup_points::list).post(admin_pickup_points::list),
+        )
+        .route(
+            "/admin/NewPickupPoint",
+            get(admin_pickup_points::new).post(admin_pickup_points::new),
+        )
+        .route(
+            "/admin/EditPickupPoint",
+            get(admin_pickup_points::edit).post(admin_pickup_points::edit),
+        )
+        .route(
+            "/admin/CreatePickupPoint",
+            post(admin_pickup_points::create),
+        )
+        .route(
+            "/admin/UpdatePickupPoint",
+            post(admin_pickup_points::update).patch(admin_pickup_points::update),
+        )
+        .route(
+            "/admin/DeletePickupPoint",
+            delete(admin_pickup_points::delete).post(admin_pickup_points::delete_by_post),
+        )
+        .route(
             "/admin/NewPassword",
             get(admin_password::new).post(admin_password::new),
         )
@@ -692,6 +733,10 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route(
             "/admin/ShowOrder",
             get(admin_orders::show_order).post(admin_orders::show_order),
+        )
+        .route(
+            "/admin/UpdatePickupPointOrder",
+            post(admin_orders::update_pickup_point).patch(admin_orders::update_pickup_point),
         )
         .route(
             "/admin/UpdateMarkPaidOrder",

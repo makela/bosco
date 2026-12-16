@@ -1,8 +1,8 @@
 //! Fills a development database with data to browse, as the IHP app's
 //! `Application/Script/SeedDevData.hs`: orders from this season and the two
 //! before it in every state, a returning customer, newsletter-only
-//! subscribers, a welcome message, payment instructions and a login for
-//! each role: admin, delivery person and promoter. The passwords are
+//! subscribers, a welcome message, payment instructions, two pickup points
+//! (this season's orders have one) and a login for each role: admin, delivery person and promoter. The passwords are
 //! printed at the end. The catalog must be there already (the fixtures,
 //! which `just db` loads into a new database).
 //!
@@ -360,13 +360,15 @@ async fn create_customer(
 async fn create_order(
     tx: &mut PgConnection,
     order: &SeedOrder,
+    pickup_point: Option<Uuid>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (name, phone, address) = order.person;
     let customer = create_customer(tx, name, phone, address).await?;
     let after = |days: Option<i64>| days.map(|d| order.ordered_at + TimeDelta::days(d));
     let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO orders (customer_id, ordered_at, invoiced_at, paid_at, delivered_at, cancelled_at)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+        "INSERT INTO orders (customer_id, ordered_at, invoiced_at, paid_at, delivered_at, cancelled_at,
+                             pickup_point_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
     )
     .bind(customer)
     .bind(order.ordered_at)
@@ -374,6 +376,7 @@ async fn create_order(
     .bind(after(order.paid))
     .bind(after(order.delivered))
     .bind(after(order.cancelled))
+    .bind(pickup_point)
     .fetch_one(&mut *tx)
     .await?;
     for (name, package, quantity) in &order.items {
@@ -459,8 +462,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .execute(&mut *tx)
             .await?;
     }
+    let (helsinki, turku) = db::create_example_pickup_points(&mut tx).await?;
     for order in seed_orders(now) {
-        create_order(&mut tx, &order).await?;
+        let this_season = now - order.ordered_at < TimeDelta::days(60);
+        let point = if order.person.2.2 == "Turku" {
+            turku
+        } else {
+            helsinki
+        };
+        create_order(&mut tx, &order, this_season.then_some(point)).await?;
     }
     for name in NEWSLETTER_SUBSCRIBERS {
         create_customer(&mut tx, name, "", ("", "", "")).await?;

@@ -24,7 +24,7 @@ Tietosuoja-asiat: [tilan sähköpostiosoite]
 
 ## Mitä tietoja keräämme ja miksi
 
-**Tilaukset.** Nimi, laskun nimi, sähköposti, puhelinnumero, osoite, mitä tilaat ja milloin, sekä onko tilaus maksettu ja toimitettu. Tarvitsemme näitä tilauksen toimittamiseen, laskuttamiseen ja toimituksesta kertomiseen (sopimuksen täyttäminen, EU:n yleisen tietosuoja-asetuksen 6 artiklan 1 kohdan b alakohta) sekä lain vaatimaan kirjanpitoon (6 artiklan 1 kohdan c alakohta). Ilman niitä emme voi ottaa tilausta vastaan.
+**Tilaukset.** Nimi, laskun nimi, sähköposti, puhelinnumero, osoite, mitä tilaat ja milloin, mistä noudat sen, sekä onko tilaus maksettu ja toimitettu. Tarvitsemme näitä tilauksen toimittamiseen, laskuttamiseen ja toimituksesta kertomiseen (sopimuksen täyttäminen, EU:n yleisen tietosuoja-asetuksen 6 artiklan 1 kohdan b alakohta) sekä lain vaatimaan kirjanpitoon (6 artiklan 1 kohdan c alakohta). Ilman niitä emme voi ottaa tilausta vastaan.
 
 **Uutiskirje.** Nimi ja sähköposti. Jos tilaat uutiskirjeen sen lomakkeella, perusteena on suostumuksesi (6 artiklan 1 kohdan a alakohta). Jos jätät tilauslomakkeen uutiskirjeruudun rastitetuksi, lähetämme sinulle uutisia omista tuotteistamme, jotka ovat samankaltaisia kuin tilaamasi (Italian tietosuojalain 130 §:n 4 momentti ja oikeutettu etu, 6 artiklan 1 kohdan f alakohta). Voit poistaa rastin tilatessasi ja perua uutiskirjeen milloin tahansa.
 
@@ -62,7 +62,7 @@ Privacy contact: [the farm's email address]
 
 ## What we collect and why
 
-**Orders.** Your name, the name on the invoice, email, phone, address, what you order and when, and whether it's paid and delivered. We need these to deliver your order, invoice it and tell you about its delivery (performing the contract, Article 6(1)(b) of the GDPR), and for the accounts the law requires us to keep (Article 6(1)(c)). Without them we can't take your order.
+**Orders.** Your name, the name on the invoice, email, phone, address, what you order and when, where you collect it, and whether it's paid and delivered. We need these to deliver your order, invoice it and tell you about its delivery (performing the contract, Article 6(1)(b) of the GDPR), and for the accounts the law requires us to keep (Article 6(1)(c)). Without them we can't take your order.
 
 **Newsletter.** Your name and email. If you sign up on the newsletter form, on the basis of your consent (Article 6(1)(a)). If you order with the newsletter box ticked, we send you news about our own products similar to those you bought (Article 130(4) of the Italian Privacy Code, and legitimate interest, Article 6(1)(f)). You can untick the box when you order, and unsubscribe at any time.
 
@@ -100,7 +100,7 @@ Contact pour la protection des données : [adresse e-mail de l'exploitation]
 
 ## Données collectées et finalités
 
-**Commandes.** Votre nom, le nom sur la facture, votre e-mail, votre téléphone, votre adresse, ce que vous commandez et quand, et si la commande est payée et livrée. Nous en avons besoin pour livrer et facturer votre commande et vous informer de sa livraison (exécution du contrat, article 6, paragraphe 1, point b, du RGPD), et pour la comptabilité que la loi nous impose (article 6, paragraphe 1, point c). Sans elles, nous ne pouvons pas prendre votre commande.
+**Commandes.** Votre nom, le nom sur la facture, votre e-mail, votre téléphone, votre adresse, ce que vous commandez et quand, le point de retrait, et si la commande est payée et livrée. Nous en avons besoin pour livrer et facturer votre commande et vous informer de sa livraison (exécution du contrat, article 6, paragraphe 1, point b, du RGPD), et pour la comptabilité que la loi nous impose (article 6, paragraphe 1, point c). Sans elles, nous ne pouvons pas prendre votre commande.
 
 **Newsletter.** Votre nom et votre e-mail. Si vous vous inscrivez avec le formulaire de la newsletter, sur la base de votre consentement (article 6, paragraphe 1, point a). Si vous commandez en laissant cochée la case de la newsletter, nous vous envoyons des nouvelles de nos propres produits semblables à ceux que vous avez achetés (article 130, paragraphe 4, du Code italien de la protection des données, et intérêt légitime, article 6, paragraphe 1, point f). Vous pouvez décocher la case en commandant et vous désabonner à tout moment.
 

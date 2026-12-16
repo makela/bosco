@@ -368,6 +368,11 @@ const MENU: &[(Permission, &str, &str)] = &[
         "/admin/PaymentInstructions",
     ),
     (
+        Permission::ManageShop,
+        "Pickup points",
+        "/admin/PickupPoints",
+    ),
+    (
         Permission::ManagePublishedTexts,
         "Privacy notices",
         "/admin/PrivacyNotices",

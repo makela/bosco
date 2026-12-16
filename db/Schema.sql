@@ -51,9 +51,17 @@ CREATE TABLE orders (
     paid_at TIMESTAMP WITH TIME ZONE DEFAULT NULL,
     cancelled_at TIMESTAMP WITH TIME ZONE DEFAULT NULL,
     delivered_at TIMESTAMP WITH TIME ZONE DEFAULT NULL,
-    invoiced_at TIMESTAMP WITH TIME ZONE DEFAULT NULL
+    invoiced_at TIMESTAMP WITH TIME ZONE DEFAULT NULL,
+    pickup_point_id UUID DEFAULT NULL
 );
 CREATE INDEX orders_customer_id_index ON orders (customer_id);
+CREATE INDEX orders_pickup_point_id_index ON orders (pickup_point_id);
+CREATE TABLE pickup_points (
+    id UUID DEFAULT uuid_generate_v4() PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    details TEXT DEFAULT '' NOT NULL,
+    enabled BOOLEAN DEFAULT true NOT NULL
+);
 CREATE TABLE ordered_products (
     id UUID DEFAULT uuid_generate_v4() PRIMARY KEY NOT NULL,
     order_id UUID NOT NULL,
@@ -116,6 +124,7 @@ ALTER TABLE email_order_jobs ADD CONSTRAINT email_order_jobs_ref_order_id FOREIG
 ALTER TABLE ordered_products ADD CONSTRAINT ordered_products_ref_order_id FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE NO ACTION;
 ALTER TABLE ordered_products ADD CONSTRAINT ordered_products_ref_product_id FOREIGN KEY (product_id) REFERENCES products (id) ON DELETE NO ACTION;
 ALTER TABLE orders ADD CONSTRAINT orders_ref_customer_id FOREIGN KEY (customer_id) REFERENCES customers (id) ON DELETE NO ACTION;
+ALTER TABLE orders ADD CONSTRAINT orders_ref_pickup_point_id FOREIGN KEY (pickup_point_id) REFERENCES pickup_points (id) ON DELETE NO ACTION;
 ALTER TABLE products ADD CONSTRAINT products_ref_producer_id FOREIGN KEY (producer_id) REFERENCES producers (id) ON DELETE NO ACTION;
 ALTER TABLE text_changes ADD CONSTRAINT text_changes_ref_producer_id FOREIGN KEY (producer_id) REFERENCES producers (id) ON DELETE CASCADE;
 ALTER TABLE text_changes ADD CONSTRAINT text_changes_ref_product_id FOREIGN KEY (product_id) REFERENCES products (id) ON DELETE CASCADE;

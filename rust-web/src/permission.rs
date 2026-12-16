@@ -12,7 +12,8 @@ pub enum Permission {
     /// An order taken on the customer's behalf, from the admin
     CreateOrders,
     MarkDelivered,
-    /// Mark invoiced or paid, cancel, email the invoice again
+    /// Mark invoiced or paid, cancel, move to another pickup point, email
+    /// the invoice again
     ManageOrders,
     SeeEmailLists,
     /// All ordered products: how much of each was ordered, per year
@@ -24,7 +25,7 @@ pub enum Permission {
     /// closes ordering, the payment instructions on invoices and the
     /// privacy notice
     ManagePublishedTexts,
-    /// Products, producers, customers and the shop's texts
+    /// Products, producers, pickup points, customers and the shop's texts
     ManageShop,
 }
 

@@ -122,6 +122,111 @@ impl Customer {
     }
 }
 
+/// Where customers collect their orders
+#[derive(Debug, Clone, PartialEq, Eq, FromRow)]
+pub struct PickupPoint {
+    pub id: Uuid,
+    pub name: String,
+    /// The address and instructions, in lines
+    pub details: String,
+    /// Open: can be chosen on the order form
+    pub enabled: bool,
+}
+
+impl PickupPoint {
+    /// The name, then the details' lines
+    pub fn lines(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.name.as_str())
+            .chain(self.details.lines())
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+    }
+}
+
+/// Every pickup point, A to Z
+pub async fn pickup_points(db: &PgPool) -> sqlx::Result<Vec<PickupPoint>> {
+    sqlx::query_as("SELECT id, name, details, enabled FROM pickup_points ORDER BY lower(name), id")
+        .fetch_all(db)
+        .await
+}
+
+/// Those that can be chosen now, A to Z
+pub async fn open_pickup_points(db: &PgPool) -> sqlx::Result<Vec<PickupPoint>> {
+    let mut points = pickup_points(db).await?;
+    points.retain(|point| point.enabled);
+    Ok(points)
+}
+
+pub async fn pickup_point(db: &PgPool, id: Uuid) -> sqlx::Result<Option<PickupPoint>> {
+    sqlx::query_as("SELECT id, name, details, enabled FROM pickup_points WHERE id = $1")
+        .bind(id)
+        .fetch_optional(db)
+        .await
+}
+
+pub async fn create_pickup_point(db: &PgPool, point: &PickupPoint) -> sqlx::Result<Uuid> {
+    sqlx::query_scalar(
+        "INSERT INTO pickup_points (name, details, enabled) VALUES ($1, $2, $3) RETURNING id",
+    )
+    .bind(&point.name)
+    .bind(&point.details)
+    .bind(point.enabled)
+    .fetch_one(db)
+    .await
+}
+
+pub async fn update_pickup_point(db: &PgPool, point: &PickupPoint) -> sqlx::Result<()> {
+    sqlx::query("UPDATE pickup_points SET name = $2, details = $3, enabled = $4 WHERE id = $1")
+        .bind(point.id)
+        .bind(&point.name)
+        .bind(&point.details)
+        .bind(point.enabled)
+        .execute(db)
+        .await
+        .map(drop)
+}
+
+/// Two made-up points, Helsinki and Turku, for the development database and
+/// the demo
+pub async fn create_example_pickup_points(
+    conn: &mut sqlx::PgConnection,
+) -> sqlx::Result<(Uuid, Uuid)> {
+    let insert = "INSERT INTO pickup_points (name, details) VALUES ($1, $2) RETURNING id";
+    let helsinki = sqlx::query_scalar(insert)
+        .bind("Helsinki")
+        .bind("Esimerkkikatu 1, 00100 Helsinki")
+        .fetch_one(&mut *conn)
+        .await?;
+    let turku = sqlx::query_scalar(insert)
+        .bind("Turku")
+        .bind("Esimerkkitie 2, 20100 Turku")
+        .fetch_one(&mut *conn)
+        .await?;
+    Ok((helsinki, turku))
+}
+
+/// Deletes a point without orders; false (and nothing deleted) if it has any
+pub async fn delete_pickup_point(db: &PgPool, id: Uuid) -> sqlx::Result<bool> {
+    let deleted = sqlx::query(
+        "DELETE FROM pickup_points WHERE id = $1
+           AND NOT EXISTS (SELECT 1 FROM orders WHERE pickup_point_id = $1)",
+    )
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(deleted.rows_affected() == 1)
+}
+
+/// Moves an order to another pickup point. False if there's no such order.
+pub async fn set_pickup_point(db: &PgPool, order_id: Uuid, point: Uuid) -> sqlx::Result<bool> {
+    let done = sqlx::query("UPDATE orders SET pickup_point_id = $2 WHERE id = $1")
+        .bind(order_id)
+        .bind(point)
+        .execute(db)
+        .await?;
+    Ok(done.rows_affected() == 1)
+}
+
 /// Bosco Falconeria first, then the other producers A to Z (`sortProducers`)
 pub fn sort_producers(producers: &mut [Producer]) {
     producers.sort_by_key(|p| (p.name != "Bosco Falconeria", p.name.to_lowercase()));
@@ -206,6 +311,7 @@ pub async fn create_order(
     db: &PgPool,
     customer: &NewCustomer,
     lines: &[(&Product, i64)],
+    pickup_point: Option<Uuid>,
     email: bool,
 ) -> sqlx::Result<Uuid> {
     let mut tx = db.begin().await?;
@@ -215,11 +321,13 @@ pub async fn create_order(
     if !customer.newsletter {
         unsubscribe_in(&mut tx, &customer.email).await?;
     }
-    let order_id: Uuid =
-        sqlx::query_scalar("INSERT INTO orders (customer_id) VALUES ($1) RETURNING id")
-            .bind(customer_id)
-            .fetch_one(&mut *tx)
-            .await?;
+    let order_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO orders (customer_id, pickup_point_id) VALUES ($1, $2) RETURNING id",
+    )
+    .bind(customer_id)
+    .bind(pickup_point)
+    .fetch_one(&mut *tx)
+    .await?;
     for (product, quantity) in lines {
         sqlx::query(
             "INSERT INTO ordered_products (order_id, product_id, quantity, unit_price)
@@ -248,11 +356,12 @@ pub async fn create_subscriber(db: &PgPool, customer: &NewCustomer) -> sqlx::Res
 }
 
 /// An order with its customer, its lines grouped by producer in display
-/// order, and the total in cents
+/// order, the total in cents, and where it's collected, if chosen
 pub struct Invoice {
     pub order: Order,
     pub producers: Vec<(Producer, Vec<OrderLine>)>,
     pub total: i64,
+    pub pickup_point: Option<PickupPoint>,
 }
 
 pub async fn invoice(db: &PgPool, order_id: Uuid) -> sqlx::Result<Option<Invoice>> {
@@ -269,6 +378,14 @@ pub async fn invoice(db: &PgPool, order_id: Uuid) -> sqlx::Result<Option<Invoice
     else {
         return Ok(None);
     };
+    let pickup_point = sqlx::query_as(
+        "SELECT pickup_points.id, name, details, enabled
+         FROM orders JOIN pickup_points ON pickup_points.id = pickup_point_id
+         WHERE orders.id = $1",
+    )
+    .bind(order_id)
+    .fetch_optional(db)
+    .await?;
     let lines: Vec<OrderLine> = sqlx::query_as(
         "SELECT quantity, unit_price, products.id, producer_id, name, description, package,
                 price, ordering
@@ -308,6 +425,7 @@ pub async fn invoice(db: &PgPool, order_id: Uuid) -> sqlx::Result<Option<Invoice
         order,
         producers,
         total,
+        pickup_point,
     }))
 }
 
@@ -1465,6 +1583,8 @@ pub struct PersonOrder {
     pub paid_at: Option<DateTime<Utc>>,
     pub delivered_at: Option<DateTime<Utc>>,
     pub cancelled_at: Option<DateTime<Utc>>,
+    /// The pickup point's name
+    pub pickup_point: Option<String>,
     /// Product, package, quantity and unit price in cents
     pub lines: Vec<(String, String, i32, i32)>,
     pub emails: Vec<EmailJob>,
@@ -1508,16 +1628,28 @@ pub async fn person_data(db: &PgPool, id: Uuid) -> sqlx::Result<PersonData> {
         Option<DateTime<Utc>>,
         Option<DateTime<Utc>>,
         Option<DateTime<Utc>>,
+        Option<String>,
     );
     let rows: Vec<OrderRow> = sqlx::query_as(
-        "SELECT id, customer_id, ordered_at, invoiced_at, paid_at, delivered_at, cancelled_at
+        "SELECT id, customer_id, ordered_at, invoiced_at, paid_at, delivered_at, cancelled_at,
+                (SELECT name FROM pickup_points WHERE pickup_points.id = pickup_point_id)
          FROM orders WHERE customer_id = ANY($1) ORDER BY ordered_at, id",
     )
     .bind(&ids)
     .fetch_all(&mut *conn)
     .await?;
     let mut orders = Vec::new();
-    for (id, customer_id, ordered_at, invoiced_at, paid_at, delivered_at, cancelled_at) in rows {
+    for (
+        id,
+        customer_id,
+        ordered_at,
+        invoiced_at,
+        paid_at,
+        delivered_at,
+        cancelled_at,
+        pickup_point,
+    ) in rows
+    {
         let lines = sqlx::query_as(
             "SELECT products.name, products.package, quantity, unit_price
              FROM ordered_products JOIN products ON products.id = product_id
@@ -1541,6 +1673,7 @@ pub async fn person_data(db: &PgPool, id: Uuid) -> sqlx::Result<PersonData> {
             paid_at,
             delivered_at,
             cancelled_at,
+            pickup_point,
             lines,
             emails,
         });

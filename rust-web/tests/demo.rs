@@ -57,6 +57,14 @@ async fn resets_the_demo(db: PgPool) -> TestResult {
         count(&db, "SELECT COUNT(*) FROM orders WHERE greatest(ordered_at, invoiced_at, paid_at, delivered_at, cancelled_at) > '2026-11-11T15:04:05Z'").await?,
         0
     );
+    // The newest season's orders have a pickup point, the others don't
+    let points: Vec<(String, i32)> = sqlx::query_as(
+        "SELECT DISTINCT name, EXTRACT(YEAR FROM ordered_at)::int4
+         FROM orders JOIN pickup_points ON pickup_points.id = pickup_point_id ORDER BY 1",
+    )
+    .fetch_all(&db)
+    .await?;
+    assert_eq!(points, [("Helsinki".into(), 2026), ("Turku".into(), 2026)]);
     // Five subscribers without orders
     assert_eq!(
         count(&db, "SELECT COUNT(*) FROM customers c WHERE NOT EXISTS (SELECT 1 FROM orders WHERE customer_id = c.id)").await?,

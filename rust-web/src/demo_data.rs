@@ -525,6 +525,7 @@ pub async fn reset(
         "DELETE FROM email_order_jobs",
         "DELETE FROM ordered_products",
         "DELETE FROM orders",
+        "DELETE FROM pickup_points",
         "DELETE FROM customers",
         "DELETE FROM products",
         "DELETE FROM producers",
@@ -548,12 +549,21 @@ pub async fn reset(
     let catalog: Vec<CatalogItem> = sqlx::query_as("SELECT id, price FROM products WHERE enabled")
         .fetch_all(&mut *tx)
         .await?;
+    let (helsinki, turku) = crate::db::create_example_pickup_points(&mut tx).await?;
     let orders = demo_orders(seed, now, &catalog);
     for order in &orders {
+        // The earlier seasons are from before there were pickup points
+        let this_season = now - order.ordered_at < TimeDelta::days(60);
+        let point = if order.customer.postal_code.starts_with('2') {
+            turku
+        } else {
+            helsinki
+        };
         let customer = insert_customer(&mut tx, &order.customer).await?;
         let id: Uuid = sqlx::query_scalar(
-            "INSERT INTO orders (customer_id, ordered_at, invoiced_at, paid_at, delivered_at, cancelled_at)
-             VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+            "INSERT INTO orders (customer_id, ordered_at, invoiced_at, paid_at, delivered_at, cancelled_at,
+                                 pickup_point_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
         )
         .bind(customer)
         .bind(order.ordered_at)
@@ -561,6 +571,7 @@ pub async fn reset(
         .bind(order.paid_at)
         .bind(order.delivered_at)
         .bind(order.cancelled_at)
+        .bind(this_season.then_some(point))
         .fetch_one(&mut *tx)
         .await?;
         for line in &order.lines {

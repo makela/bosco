@@ -715,6 +715,9 @@ fn data_sections(locale: crate::l10n::Locale, data: &db::PersonData) -> Vec<Sect
             ("Delivered", optional(order.delivered_at)),
             ("Cancelled", optional(order.cancelled_at)),
         ];
+        if let Some(point) = &order.pickup_point {
+            fields.push(("Pickup point", point.clone()));
+        }
         for (name, package, quantity, price) in &order.lines {
             fields.push((
                 "Product",

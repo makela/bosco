@@ -244,6 +244,36 @@ a.btn-small.danger, button.btn-small.danger, input[type=submit].btn-small.danger
   @apply mt-1 mr-0 shrink-0;
 }
 
+/* The order form's pickup points: each a box to click, its name and
+   address beside the button */
+.pickup-points {
+  @apply my-6;
+}
+
+.pickup-points .pickup-title {
+  @apply m-0 mb-2 px-0 font-medium text-gray-700;
+}
+
+.pickup-points .pickup-point {
+  @apply flex items-start gap-3 my-2 rounded-md border border-gray-300 px-3 py-2;
+}
+
+.pickup-points label.pickup-point {
+  @apply cursor-pointer hover:border-blue-500;
+}
+
+.pickup-points input[type=radio] {
+  @apply mt-1 shrink-0;
+}
+
+.pickup-points .pickup-name {
+  @apply block;
+}
+
+.pickup-points .pickup-detail {
+  @apply block text-sm text-gray-600;
+}
+
 /* A quiet line above a public form's button, lined up with the fields */
 p.form-note {
   @apply px-0 text-sm text-gray-600;

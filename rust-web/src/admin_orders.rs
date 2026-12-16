@@ -3,10 +3,11 @@
 //!   orders that weren't cancelled, searched by the customer's name
 //!   or city, sorted, and less those already invoiced, paid or delivered if asked
 //! - an order's page, `/admin/ShowOrder` (`Admin/View/Orders/Show.hs`): its
-//!   invoice, the buttons for its next steps that the user's roles allow,
+//!   invoice, where it's collected, the buttons for its next steps that the user's roles allow,
 //!   and when its invoice was emailed
 //! - the buttons' actions: mark it invoiced, paid or delivered, cancel it,
 //!   and email the invoice again
+//! - moving it to another pickup point
 //!
 //! - a new order taken in the admin, `/admin/NewOrder`: the public order
 //!   form, with every product, also those that can't be ordered now, and
@@ -28,7 +29,9 @@ use crate::admin::{self, Crumb};
 use crate::db::{self, EmailJob, ListedOrder, Step, Unhandled};
 use crate::permission::Permission;
 use crate::session::{FLASH_ERROR, FLASH_SUCCESS};
-use crate::views::{CustomerForm, OrderForm, customer_block, invoice_rows, money, order_form};
+use crate::views::{
+    CustomerForm, OrderForm, Pickup, customer_block, invoice_rows, money, order_form,
+};
 use crate::{AppState, Params, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -323,7 +326,33 @@ struct OrderView<'a> {
     id: uuid::Uuid,
     invoice: &'a db::Invoice,
     jobs: &'a [EmailJob],
+    /// Every pickup point, also closed ones
+    points: &'a [db::PickupPoint],
     roles: db::Roles,
+}
+
+/// Where the order is collected, and for those who manage orders a choice
+/// to move it, also to a closed point. Nothing without pickup points.
+fn pickup_section(view: &OrderView, can_move: bool) -> Markup {
+    let current = view.invoice.pickup_point.as_ref();
+    html! {
+        @if !view.points.is_empty() {
+            p #pickup-point { "Pickup point: " (current.map_or("not chosen", |point| &point.name)) }
+            @if can_move {
+                form.order-steps method="POST" action={ "/admin/UpdatePickupPointOrder?orderId=" (view.id) } {
+                    select name="pickupPoint" aria-label="Pickup point" required {
+                        @if current.is_none() { option value="" selected disabled { "Please select" } }
+                        @for point in view.points {
+                            option value=(point.id) selected[current.is_some_and(|c| c.id == point.id)] {
+                                (point.name) @if !point.enabled { " (closed)" }
+                            }
+                        }
+                    }
+                    input type="submit" class="btn-small" value="Change pickup point";
+                }
+            }
+        }
+    }
 }
 
 fn order_page(state: &AppState, view: &OrderView) -> Markup {
@@ -347,6 +376,7 @@ fn order_page(state: &AppState, view: &OrderView) -> Markup {
         table {
             tbody { (invoice_rows(&state.site, view.invoice)) }
         }
+        (pickup_section(view, manage && order.cancelled_at.is_none()))
         @if let Some(at) = order.cancelled_at {
             p { "Cancelled " (date_time(at)) }
         } @else {
@@ -384,12 +414,14 @@ pub async fn show_order(
         return Ok(crate::not_found(State(state), headers).await);
     };
     let jobs = db::email_jobs(&state.db, id).await?;
+    let points = db::pickup_points(&state.db).await?;
     let content = order_page(
         &state,
         &OrderView {
             id,
             invoice: &invoice,
             jobs: &jobs,
+            points: &points,
             roles: user.roles,
         },
     );
@@ -536,11 +568,54 @@ pub async fn send_invoice(
     ))
 }
 
+/// Moves the order to another pickup point, e.g. when the customer asks.
+/// They aren't told: the invoice, with the new point, can be emailed again.
+pub async fn update_pickup_point(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    uri: Uri,
+    Query(params): Query<Vec<(String, String)>>,
+    form: std::result::Result<Form<Params>, FormRejection>,
+) -> Result<Response> {
+    let fields = form.map(|Form(fields)| fields).unwrap_or_default();
+    let point = fields
+        .get("pickupPoint")
+        .and_then(|id| uuid::Uuid::parse_str(id).ok());
+    let (Some(id), Some(point)) = (order_id(&params), point) else {
+        return Ok(bad_request());
+    };
+    let (user, mut session) =
+        match admin::require_permission(&state, &headers, &uri, Permission::ManageOrders).await? {
+            Ok(found) => found,
+            Err(response) => return Ok(response),
+        };
+    let Some(point) = db::pickup_point(&state.db, point).await? else {
+        return Ok(bad_request());
+    };
+    if !db::set_pickup_point(&state.db, id, point.id).await? {
+        return Ok(crate::not_found(State(state), headers).await);
+    }
+    tracing::info!(user = %user.id, order = %id, pickup_point = %point.id, "moved the order");
+    session.set_text(
+        FLASH_SUCCESS,
+        &format!(
+            "Pickup point changed to {}. Send the invoice again to tell the customer.",
+            point.name
+        ),
+    );
+    Ok(admin::with_session(
+        &state,
+        &session,
+        admin::found(&show_path(id)),
+    ))
+}
+
 struct NewOrder<'a> {
     producers: &'a [db::Producer],
     products: &'a [db::Product],
     quantities: &'a std::collections::HashMap<uuid::Uuid, i64>,
     form: &'a CustomerForm,
+    pickup: &'a Pickup,
     no_products_selected: bool,
 }
 
@@ -554,6 +629,7 @@ fn new_order_page(state: &AppState, order: &NewOrder) -> Markup {
             products: order.products,
             quantities: order.quantities,
             form: order.form,
+            pickup: order.pickup,
             unavailable: &[],
             no_products_selected: order.no_products_selected,
         },
@@ -578,6 +654,7 @@ pub async fn new_order(
             products: &products,
             quantities: &Default::default(),
             form: &CustomerForm::new_order(),
+            pickup: &Pickup::new(db::open_pickup_points(&state.db).await?),
             no_products_selected: false,
         },
     );
@@ -611,7 +688,8 @@ pub async fn create_order(
         })
         .collect();
     let customer = crate::check(crate::customer_from(&params), crate::ORDER_CHECKS);
-    if !customer.errors.is_empty() || lines.is_empty() {
+    let pickup = crate::pickup_from(&state, &params).await?;
+    if !customer.errors.is_empty() || pickup.error.is_some() || lines.is_empty() {
         let shown = lines.iter().map(|(p, q)| (p.id, *q)).collect();
         let content = new_order_page(
             &state,
@@ -620,12 +698,13 @@ pub async fn create_order(
                 products: &products,
                 quantities: &shown,
                 form: &customer,
+                pickup: &pickup,
                 no_products_selected: lines.is_empty(),
             },
         );
         return Ok(admin::page(&state, session, &content));
     }
-    let id = db::create_order(&state.db, &customer.customer, &lines, false).await?;
+    let id = db::create_order(&state.db, &customer.customer, &lines, pickup.chosen, false).await?;
     tracing::info!(user = %user.id, order = %id, "took an order in the admin");
     session.set_text(FLASH_SUCCESS, "Order created");
     Ok(admin::with_session(

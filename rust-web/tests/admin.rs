@@ -572,6 +572,7 @@ async fn the_welcome_page_shows_what_the_roles_allow(db: PgPool) -> TestResult {
         "/admin/EmailsForNewsLetter",
         "/admin/Orders",
         "/admin/PaymentInstructions",
+        "/admin/PickupPoints",
         "/admin/PrivacyNotices",
         "/admin/Producers",
         "/admin/Products",
@@ -2705,5 +2706,175 @@ async fn everything_we_have_of_a_customer(db: PgPool) -> TestResult {
     let driver = user_with(&db, "driver@example.com", (false, true, false)).await?;
     let response = send(&app, Method::GET, &data, &driver, &[]).await?;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    Ok(())
+}
+
+async fn pickup_point(db: &PgPool, name: &str, enabled: bool) -> sqlx::Result<Uuid> {
+    sqlx::query_scalar("INSERT INTO pickup_points (name, enabled) VALUES ($1, $2) RETURNING id")
+        .bind(name)
+        .bind(enabled)
+        .fetch_one(db)
+        .await
+}
+
+async fn point_of(db: &PgPool, order: Uuid) -> sqlx::Result<Option<Uuid>> {
+    sqlx::query_scalar("SELECT pickup_point_id FROM orders WHERE id = $1")
+        .bind(order)
+        .fetch_one(db)
+        .await
+}
+
+#[sqlx::test(migrations = false)]
+async fn pickup_points_are_added_changed_and_deleted(db: PgPool) -> TestResult {
+    admin(&db).await?;
+    let app = site(db.clone(), false);
+    let boss = user_with(&db, "boss@example.com", (true, false, false)).await?;
+
+    let create = "/admin/CreatePickupPoint";
+    let page = text(
+        send(
+            &app,
+            Method::POST,
+            create,
+            &boss,
+            &[("name", " "), ("details", "Katu 1")],
+        )
+        .await?,
+    )
+    .await?;
+    assert!(page.contains("This field cannot be empty") && page.contains("Katu 1"));
+    let fields = [
+        ("name", " Turku "),
+        ("details", "Katu 1%0D%0ASoita"),
+        ("enabled", "on"),
+        ("enabled", "off"),
+    ];
+    let response = send(&app, Method::POST, create, &boss, &fields).await?;
+    assert_eq!(location(&response), "/admin/PickupPoints");
+    let (id, name, details, enabled): (Uuid, String, String, bool) =
+        sqlx::query_as("SELECT id, name, details, enabled FROM pickup_points")
+            .fetch_one(&db)
+            .await?;
+    assert_eq!(
+        (name.as_str(), details.as_str(), enabled),
+        ("Turku", "Katu 1\r\nSoita", true)
+    );
+    let edit = format!("/admin/EditPickupPoint?pickupPointId={id}");
+    let list = text(send(&app, Method::GET, "/admin/PickupPoints", &boss, &[]).await?).await?;
+    assert!(
+        list.contains(&format!(r#"<td><a href="{edit}">Turku</a></td><td>✓</td>"#)),
+        "{list}"
+    );
+    let page = text(send(&app, Method::GET, &edit, &boss, &[]).await?).await?;
+    assert!(page.contains(r#"value="Turku""#) && page.contains("Soita</textarea>"));
+
+    // Closed, and the rest as it was
+    let update = format!("/admin/UpdatePickupPoint?pickupPointId={id}");
+    send(&app, Method::POST, &update, &boss, &[("enabled", "off")]).await?;
+    let row: (String, bool) = sqlx::query_as("SELECT name, enabled FROM pickup_points")
+        .fetch_one(&db)
+        .await?;
+    assert_eq!(row, ("Turku".to_string(), false));
+
+    // With an order it stays; without, it goes
+    let order = listed_order(&db, "Aino", "2026-01-15 12:00:00+00", 300, "").await?;
+    sqlx::query("UPDATE orders SET pickup_point_id = $1")
+        .bind(id)
+        .execute(&db)
+        .await?;
+    let delete = format!("/admin/DeletePickupPoint?pickupPointId={id}");
+    let response = send(&app, Method::DELETE, &delete, &boss, &[]).await?;
+    assert_eq!(location(&response), edit);
+    assert!(
+        session_after(&response, &boss)
+            .get_text(FLASH_ERROR)
+            .is_some_and(|text| text.contains("because it has orders"))
+    );
+    assert_eq!(point_of(&db, order).await?, Some(id));
+    sqlx::query("UPDATE orders SET pickup_point_id = NULL")
+        .execute(&db)
+        .await?;
+    let response = send(&app, Method::POST, &delete, &boss, &[("_method", "DELETE")]).await?;
+    assert_eq!(location(&response), "/admin/PickupPoints");
+    let response = send(&app, Method::GET, &edit, &boss, &[]).await?;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    // Only for those who manage the shop
+    let other = user_with(&db, "other@example.com", (false, true, true)).await?;
+    for (method, uri) in [
+        (Method::GET, "/admin/PickupPoints"),
+        (Method::GET, "/admin/NewPickupPoint"),
+        (Method::GET, edit.as_str()),
+        (Method::POST, create),
+        (Method::POST, update.as_str()),
+        (Method::DELETE, delete.as_str()),
+    ] {
+        let response = send(&app, method, uri, &other, &fields).await?;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{uri}");
+    }
+    Ok(())
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_admin_moves_an_order_to_another_pickup_point(db: PgPool) -> TestResult {
+    admin(&db).await?;
+    let order = listed_order(&db, "Aino", "2026-01-15 12:00:00+00", 300, "").await?;
+    let app = site(db.clone(), false);
+    let boss = user_with(&db, "boss@example.com", (true, false, false)).await?;
+    let driver = user_with(&db, "driver@example.com", (false, true, false)).await?;
+    let show = format!("/admin/ShowOrder?orderId={order}");
+    let page = text(send(&app, Method::GET, &show, &boss, &[]).await?).await?;
+    assert!(!page.contains("Pickup point"), "{page}");
+
+    pickup_point(&db, "Helsinki", true).await?;
+    let turku = pickup_point(&db, "Turku", false).await?;
+    let page = text(send(&app, Method::GET, &show, &boss, &[]).await?).await?;
+    assert!(page.contains("Pickup point: not chosen"));
+    assert!(page.contains("Turku (closed)</option>"), "{page}");
+
+    let update = format!("/admin/UpdatePickupPointOrder?orderId={order}");
+    let chosen = turku.to_string();
+    let field = [("pickupPoint", chosen.as_str())];
+    let response = send(&app, Method::POST, &update, &driver, &field).await?;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(point_of(&db, order).await?, None);
+    let response = send(&app, Method::POST, &update, &boss, &field).await?;
+    assert_eq!(location(&response), show);
+    assert_eq!(point_of(&db, order).await?, Some(turku));
+    // A deliverer sees it but has no choice to change it
+    let page = text(send(&app, Method::GET, &show, &driver, &[]).await?).await?;
+    assert!(page.contains("Pickup point: Turku") && !page.contains("UpdatePickupPointOrder"));
+
+    let nowhere = Uuid::from_u128(7).to_string();
+    for bad in ["", "nonsense", nowhere.as_str()] {
+        let response = send(&app, Method::POST, &update, &boss, &[("pickupPoint", bad)]).await?;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{bad}");
+    }
+    let update = format!("/admin/UpdatePickupPointOrder?orderId={nowhere}");
+    let response = send(&app, Method::POST, &update, &boss, &field).await?;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_order_taken_in_the_admin_has_a_pickup_point(db: PgPool) -> TestResult {
+    admin(&db).await?;
+    let zeta = disabled_product(&db).await?.to_string();
+    pickup_point(&db, "Helsinki", true).await?;
+    let turku = pickup_point(&db, "Turku", true).await?.to_string();
+    let app = site(db.clone(), false);
+    let driver = user_with(&db, "driver@example.com", (false, true, false)).await?;
+    let mut fields: Vec<(&str, &str)> = CUSTOMER.to_vec();
+    fields.push((&zeta, "2"));
+    let create = "/admin/CreateOrder";
+    let page = text(send(&app, Method::POST, create, &driver, &fields).await?).await?;
+    assert!(page.contains("Valitse noutopaikka."), "{page}");
+    fields.push(("pickupPoint", &turku));
+    let response = send(&app, Method::POST, create, &driver, &fields).await?;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    let points: Vec<Option<Uuid>> = sqlx::query_scalar("SELECT pickup_point_id FROM orders")
+        .fetch_all(&db)
+        .await?;
+    assert_eq!(points, [Some(turku.parse()?)]);
     Ok(())
 }

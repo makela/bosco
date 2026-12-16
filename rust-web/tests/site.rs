@@ -995,3 +995,89 @@ async fn asks_for_https_only_over_https(db: PgPool) -> TestResult {
     );
     Ok(())
 }
+
+// Pickup points
+
+async fn pickup_point(db: &PgPool, name: &str, details: &str) -> sqlx::Result<Uuid> {
+    sqlx::query_scalar("INSERT INTO pickup_points (name, details) VALUES ($1, $2) RETURNING id")
+        .bind(name)
+        .bind(details)
+        .fetch_one(db)
+        .await
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_customer_chooses_a_pickup_point(db: PgPool) -> TestResult {
+    let catalog = shop(&db).await?;
+    let app = site(db.clone(), false);
+    // Without any, the form doesn't ask and the invoice doesn't say
+    let form = body(get(&app, "/NewOrder").await?).await?;
+    assert!(!form.contains("pickupPoint"), "{form}");
+    let response = order(&app, "none@example.com", &[], &[(catalog.oil, 1)]).await?;
+    let invoice = body(get(&app, location(&response)).await?).await?;
+    assert!(!invoice.contains("Noutopaikka"));
+
+    let turku = pickup_point(&db, "Turku", "Katu 1\r\nSoita").await?;
+    let helsinki = pickup_point(&db, "Helsinki", "").await?;
+    let form = body(get(&app, "/NewOrder").await?).await?;
+    assert!(form.contains("Mistä noudat tilauksesi?"));
+    let at = |id: Uuid| form.find(&id.to_string());
+    assert!(at(helsinki).ok_or("no Helsinki")? < at(turku).ok_or("no Turku")?);
+    assert!(!form.contains(&format!(r#"value="{turku}" required checked"#)));
+    assert!(!form.contains(&format!(r#"value="{helsinki}" required checked"#)));
+
+    // Nothing chosen: nothing saved
+    let email = "turku@example.com";
+    let page = body(order(&app, email, &[], &[(catalog.oil, 1)]).await?).await?;
+    assert!(page.contains("Valitse noutopaikka."), "{page}");
+    assert_eq!(customers_with(&db, email).await?, 0);
+
+    // The choice is kept while something else is fixed
+    let chosen = turku.to_string();
+    let changes = [("pickupPoint", chosen.as_str()), ("city", "")];
+    let page = body(order(&app, email, &changes, &[(catalog.oil, 1)]).await?).await?;
+    assert!(
+        page.contains(&format!(r#"value="{turku}" required checked"#)),
+        "{page}"
+    );
+    let response = order(&app, email, &changes[..1], &[(catalog.oil, 1)]).await?;
+    let invoice = body(get(&app, location(&response)).await?).await?;
+    assert!(
+        invoice
+            .contains(r#"<h2>Noutopaikka</h2><p id="pickup-point">Turku<br>Katu 1<br>Soita</p>"#),
+        "{invoice}"
+    );
+    Ok(())
+}
+
+/// With one point there's nothing to choose, but it's shown; and a point
+/// closed while the form was filled in isn't changed to another unseen
+#[sqlx::test(migrations = false)]
+async fn a_single_pickup_point_is_shown(db: PgPool) -> TestResult {
+    let catalog = shop(&db).await?;
+    let turku = pickup_point(&db, "Turku", "").await?;
+    let app = site(db.clone(), false);
+    let form = body(get(&app, "/NewOrder").await?).await?;
+    let hidden = |id: Uuid| format!(r#"<input type="hidden" name="pickupPoint" value="{id}">"#);
+    assert!(form.contains(&hidden(turku)) && !form.contains("type=\"radio\""));
+
+    let helsinki = pickup_point(&db, "Helsinki", "").await?;
+    sqlx::query("UPDATE pickup_points SET enabled = false WHERE id = $1")
+        .bind(turku)
+        .execute(&db)
+        .await?;
+    let email = "late@example.com";
+    let chosen = turku.to_string();
+    let changes = [("pickupPoint", chosen.as_str())];
+    let page = body(order(&app, email, &changes, &[(catalog.oil, 1)]).await?).await?;
+    assert!(page.contains("Noutopaikat ovat muuttuneet."), "{page}");
+    assert!(page.contains(&hidden(helsinki)));
+    assert_eq!(customers_with(&db, email).await?, 0);
+
+    let chosen = helsinki.to_string();
+    let changes = [("pickupPoint", chosen.as_str())];
+    let response = order(&app, email, &changes, &[(catalog.oil, 1)]).await?;
+    let invoice = body(get(&app, location(&response)).await?).await?;
+    assert!(invoice.contains(r#"<p id="pickup-point">Helsinki</p>"#));
+    Ok(())
+}

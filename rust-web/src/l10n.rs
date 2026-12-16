@@ -70,6 +70,10 @@ pub enum Text {
     PaymentInstructions,
     PaymentSentToEmail,
     Phone,
+    PickupPoint,
+    PickupPointQuestion,
+    PickupPointRequired,
+    PickupPointsChanged,
     Pieces,
     PostalCode,
     PrivacyNote,
@@ -121,6 +125,24 @@ impl Text {
             (Text::City, Locale::Fi) => "Postitoimipaikka",
             (Text::City, Locale::En) => "City",
             (Text::City, Locale::Fr) => "Ville",
+            (Text::PickupPoint, Locale::Fi) => "Noutopaikka",
+            (Text::PickupPoint, Locale::En) => "Pickup point",
+            (Text::PickupPoint, Locale::Fr) => "Point de retrait",
+            (Text::PickupPointQuestion, Locale::Fi) => "Mistä noudat tilauksesi?",
+            (Text::PickupPointQuestion, Locale::En) => "Where will you collect your order?",
+            (Text::PickupPointQuestion, Locale::Fr) => "Où retirerez-vous votre commande\u{a0}?",
+            (Text::PickupPointRequired, Locale::Fi) => "Valitse noutopaikka.",
+            (Text::PickupPointRequired, Locale::En) => "Please choose a pickup point.",
+            (Text::PickupPointRequired, Locale::Fr) => "Veuillez choisir un point de retrait.",
+            (Text::PickupPointsChanged, Locale::Fi) => {
+                "Noutopaikat ovat muuttuneet. Tarkista noutopaikka ja lähetä tilaus uudelleen."
+            }
+            (Text::PickupPointsChanged, Locale::En) => {
+                "The pickup points have changed. Please check yours and send the order again."
+            }
+            (Text::PickupPointsChanged, Locale::Fr) => {
+                "Les points de retrait ont changé. Veuillez vérifier le vôtre et envoyer à nouveau la commande."
+            }
             (Text::Subscribe, Locale::Fi) => "Tilaa",
             (Text::Subscribe, Locale::En) => "Subscribe",
             (Text::Subscribe, Locale::Fr) => "S'abonner",

@@ -240,6 +240,24 @@ database still starts from IHP's base schema (`db/IHPSchema.sql`), and the
 email jobs keep its `JOB_STATUS`.
 `rust-web/README.md` lists the few ways the Rust site behaves differently.
 
+### Pickup points
+
+Customers collect their orders from a pickup point. An admin adds them
+under *Pickup points* in the admin: a name, e.g. the city, and the address
+and instructions, which the order form, the invoice and its email show.
+
+- With two or more open, the order form asks for one, with none chosen
+  beforehand. With one open it's only shown, and with none the form says
+  nothing of them.
+- Closing a point takes it off the form; its orders keep it. A point with
+  orders can't be deleted.
+- An admin can move an order to another point on the order's page. The
+  customer isn't told: email the invoice again.
+- Orders from before there were pickup points have none.
+
+Add the points before opening ordering: orders taken without any don't get
+one later by themselves.
+
 ### Customers' data
 
 The privacy notice keeps orders for 10 years from the end of the order's
@@ -273,7 +291,7 @@ until the nightly clearing.
 A login has one or more roles, and may do whatever any of them allows
 (`rust-web/src/permission.rs`):
 
-- admin: everything;
+- admin: everything, also the pickup points, which only they manage;
 - deliverer: sees orders and their details, takes orders for customers in
   the admin and marks orders delivered;
 - promoter: sees orders and their details, the email lists and all ordered
