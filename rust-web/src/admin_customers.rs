@@ -618,7 +618,7 @@ pub async fn delivery_emails(
         ]))
         form method="GET" action="/admin/EmailsForDeliveryInfo" {
             (year_select(years, year))
-            (point_select(&points, filter.at))
+            (point_select(&points, filter.at, true))
         }
         p { (emails.join(", ")) }
     };

@@ -62,6 +62,12 @@ CREATE TABLE pickup_points (
     details TEXT DEFAULT '' NOT NULL,
     enabled BOOLEAN DEFAULT true NOT NULL
 );
+CREATE TABLE pickup_point_deliverers (
+    pickup_point_id UUID NOT NULL,
+    user_id UUID NOT NULL,
+    PRIMARY KEY(pickup_point_id, user_id)
+);
+CREATE INDEX pickup_point_deliverers_user_id_index ON pickup_point_deliverers (user_id);
 CREATE TABLE ordered_products (
     id UUID DEFAULT uuid_generate_v4() PRIMARY KEY NOT NULL,
     order_id UUID NOT NULL,
@@ -125,6 +131,8 @@ ALTER TABLE ordered_products ADD CONSTRAINT ordered_products_ref_order_id FOREIG
 ALTER TABLE ordered_products ADD CONSTRAINT ordered_products_ref_product_id FOREIGN KEY (product_id) REFERENCES products (id) ON DELETE NO ACTION;
 ALTER TABLE orders ADD CONSTRAINT orders_ref_customer_id FOREIGN KEY (customer_id) REFERENCES customers (id) ON DELETE NO ACTION;
 ALTER TABLE orders ADD CONSTRAINT orders_ref_pickup_point_id FOREIGN KEY (pickup_point_id) REFERENCES pickup_points (id) ON DELETE NO ACTION;
+ALTER TABLE pickup_point_deliverers ADD CONSTRAINT pickup_point_deliverers_ref_pickup_point_id FOREIGN KEY (pickup_point_id) REFERENCES pickup_points (id) ON DELETE CASCADE;
+ALTER TABLE pickup_point_deliverers ADD CONSTRAINT pickup_point_deliverers_ref_user_id FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE;
 ALTER TABLE products ADD CONSTRAINT products_ref_producer_id FOREIGN KEY (producer_id) REFERENCES producers (id) ON DELETE NO ACTION;
 ALTER TABLE text_changes ADD CONSTRAINT text_changes_ref_producer_id FOREIGN KEY (producer_id) REFERENCES producers (id) ON DELETE CASCADE;
 ALTER TABLE text_changes ADD CONSTRAINT text_changes_ref_product_id FOREIGN KEY (product_id) REFERENCES products (id) ON DELETE CASCADE;

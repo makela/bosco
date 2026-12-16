@@ -294,12 +294,8 @@ pub(crate) fn quantities(params: &Params, products: &[db::Product]) -> Option<Ha
 }
 
 /// The pickup point of a sent order form, checked against those open now
-pub(crate) async fn pickup_from(state: &AppState, params: &Params) -> Result<Pickup> {
-    let open = db::open_pickup_points(&state.db).await?;
-    Ok(Pickup::sent(
-        open,
-        params.get("pickupPoint").map(String::as_str),
-    ))
+pub(crate) fn pickup_from(open: Vec<db::PickupPoint>, params: &Params) -> Pickup {
+    Pickup::sent(open, params.get("pickupPoint").map(String::as_str))
 }
 
 /// An order needs the whole address; the last name is optional, for the few
@@ -394,7 +390,7 @@ async fn create_order(
     let no_products_selected = lines.is_empty() && unavailable.is_empty();
 
     let form = check(customer_from(&params), ORDER_CHECKS);
-    let pickup = pickup_from(&state, &params).await?;
+    let pickup = pickup_from(db::open_pickup_points(&state.db).await?, &params);
     if !form.errors.is_empty()
         || pickup.error.is_some()
         || !unavailable.is_empty()

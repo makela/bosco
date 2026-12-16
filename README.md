@@ -258,7 +258,13 @@ and instructions, which the order form, the invoice and its email show.
   customers when to collect their orders.
 - *All ordered products* has the year's totals for each point: what to take
   where.
-- Orders from before there were pickup points have none.
+- A point's deliverers are ticked on its page, of the logins with the
+  deliverer role. They see, take and mark delivered only their own points'
+  orders, and a deliverer without a point sees none. While no point has a
+  deliverer, every deliverer sees all orders, also after the last one is
+  unticked.
+- Orders from before there were pickup points have none; only admins and
+  promoters see them once points have deliverers.
 
 Add the points before opening ordering: orders taken without any don't get
 one later by themselves.
@@ -298,7 +304,8 @@ A login has one or more roles, and may do whatever any of them allows
 
 - admin: everything, also the pickup points, which only they manage;
 - deliverer: sees orders and their details, takes orders for customers in
-  the admin and marks orders delivered;
+  the admin and marks orders delivered; only those of their own pickup
+  points, once points have deliverers;
 - promoter: sees orders and their details, the email lists and all ordered
   products (how much of each was ordered, per year), and edits
   the shop's texts, e.g. to translate them: products' names, descriptions

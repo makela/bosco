@@ -2762,7 +2762,9 @@ async fn pickup_points_are_added_changed_and_deleted(db: PgPool) -> TestResult {
     let edit = format!("/admin/EditPickupPoint?pickupPointId={id}");
     let list = text(send(&app, Method::GET, "/admin/PickupPoints", &boss, &[]).await?).await?;
     assert!(
-        list.contains(&format!(r#"<td><a href="{edit}">Turku</a></td><td>✓</td>"#)),
+        list.contains(&format!(
+            r#"<td><a href="{edit}">Turku</a></td><td>✓</td><td></td>"#
+        )),
         "{list}"
     );
     let page = text(send(&app, Method::GET, &edit, &boss, &[]).await?).await?;
@@ -2972,5 +2974,207 @@ async fn the_lists_by_pickup_point(db: PgPool) -> TestResult {
             assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{uri}");
         }
     }
+    Ok(())
+}
+
+async fn user_id(db: &PgPool, email: &str) -> sqlx::Result<Uuid> {
+    sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+        .bind(email)
+        .fetch_one(db)
+        .await
+}
+
+/// An order of `name` with a pickup point
+async fn order_at(db: &PgPool, name: &str, point: Option<Uuid>) -> sqlx::Result<Uuid> {
+    let order = listed_order(db, name, "2026-02-01 12:00:00+00", 100, "").await?;
+    sqlx::query("UPDATE orders SET pickup_point_id = $2 WHERE id = $1")
+        .bind(order)
+        .bind(point)
+        .execute(db)
+        .await?;
+    Ok(order)
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_pickup_points_deliverers_are_ticked(db: PgPool) -> TestResult {
+    admin(&db).await?;
+    let app = site(db.clone(), false);
+    let boss = user_with(&db, "boss@example.com", (true, false, false)).await?;
+    let new = "/admin/NewPickupPoint";
+    let page = text(send(&app, Method::GET, new, &boss, &[]).await?).await?;
+    assert!(page.contains("no logins with the deliverer role"));
+
+    user_with(&db, "anna@example.com", (false, true, false)).await?;
+    user_with(&db, "promo@example.com", (false, false, true)).await?;
+    let anna = user_id(&db, "anna@example.com").await?.to_string();
+    let promo = user_id(&db, "promo@example.com").await?.to_string();
+    let page = text(send(&app, Method::GET, new, &boss, &[]).await?).await?;
+    let unticked = format!(r#"name="deliverer" value="{anna}">anna@example.com"#);
+    let ticked = format!(r#"name="deliverer" value="{anna}" checked>anna@example.com"#);
+    assert!(page.contains(&unticked), "{page}");
+    assert!(
+        !page.contains("promo@example.com"),
+        "only those who deliver"
+    );
+
+    // The tick stays when the name has to be fixed
+    let boxes = [
+        ("deliverers", "on"),
+        ("deliverer", anna.as_str()),
+        ("deliverer", promo.as_str()),
+    ];
+    let create = "/admin/CreatePickupPoint";
+    let page = text(send(&app, Method::POST, create, &boss, &boxes).await?).await?;
+    assert!(page.contains(&ticked));
+    let mut fields = boxes.to_vec();
+    fields.push(("name", "Turku"));
+    send(&app, Method::POST, create, &boss, &fields).await?;
+    let assigned = || {
+        let db = db.clone();
+        async move {
+            sqlx::query_scalar::<_, String>(
+                "SELECT email FROM pickup_point_deliverers JOIN users ON users.id = user_id",
+            )
+            .fetch_all(&db)
+            .await
+        }
+    };
+    assert_eq!(assigned().await?, ["anna@example.com"]);
+    let list = text(send(&app, Method::GET, "/admin/PickupPoints", &boss, &[]).await?).await?;
+    assert!(list.contains("<td>✓</td><td>anna@example.com</td>"));
+
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM pickup_points")
+        .fetch_one(&db)
+        .await?;
+    let edit = format!("/admin/EditPickupPoint?pickupPointId={id}");
+    let page = text(send(&app, Method::GET, &edit, &boss, &[]).await?).await?;
+    assert!(page.contains(&ticked));
+    // A form without the boxes keeps them; with them all unticked, none
+    let update = format!("/admin/UpdatePickupPoint?pickupPointId={id}");
+    send(&app, Method::POST, &update, &boss, &[("details", "Katu 1")]).await?;
+    assert_eq!(assigned().await?.len(), 1);
+    send(&app, Method::POST, &update, &boss, &boxes[..1]).await?;
+    assert!(assigned().await?.is_empty());
+    Ok(())
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_deliverer_has_only_their_points_orders(db: PgPool) -> TestResult {
+    admin(&db).await?;
+    let helsinki = pickup_point(&db, "Helsinki", true).await?;
+    let turku = pickup_point(&db, "Turku", true).await?;
+    let in_helsinki = order_at(&db, "Aino", Some(helsinki)).await?;
+    let in_turku = order_at(&db, "Bertta", Some(turku)).await?;
+    let nowhere = order_at(&db, "Cecilia", None).await?;
+    let app = site(db.clone(), false);
+    let driver = user_with(&db, "driver@example.com", (false, true, false)).await?;
+    let other = user_with(&db, "other@example.com", (false, true, false)).await?;
+    let both = user_with(&db, "both@example.com", (false, true, true)).await?;
+    let boss = user_with(&db, "boss@example.com", (true, false, false)).await?;
+    let get = |uri: String, session: &Session| {
+        let app = app.clone();
+        let session = session.clone();
+        async move { send(&app, Method::GET, &uri, &session, &[]).await }
+    };
+    let list = "/admin/Orders".to_string();
+    let all = ["Aino Aalto", "Bertta Aalto", "Cecilia Aalto"];
+    let show = |id: Uuid| format!("/admin/ShowOrder?orderId={id}");
+    let deliver = |id: Uuid| format!("/admin/UpdateDeliverOrder?orderId={id}");
+
+    // Nobody is assigned yet: as before
+    assert_eq!(
+        customers(&text(get(list.clone(), &driver).await?).await?),
+        all
+    );
+
+    sqlx::query("INSERT INTO pickup_point_deliverers VALUES ($1, $2), ($1, $3)")
+        .bind(turku)
+        .bind(user_id(&db, "driver@example.com").await?)
+        .bind(user_id(&db, "both@example.com").await?)
+        .execute(&db)
+        .await?;
+    let page = text(get(list.clone(), &driver).await?).await?;
+    assert_eq!(customers(&page), ["Bertta Aalto"]);
+    assert!(!page.contains("Helsinki</option>") && !page.contains("not chosen"));
+    let helsinkis = format!("/admin/Orders?pickupPoint={helsinki}");
+    let response = get(helsinkis, &driver).await?;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let none = text(get("/admin/Orders?pickupPoint=none".into(), &driver).await?).await?;
+    assert!(customers(&none).is_empty());
+    let page = text(get(show(in_turku), &driver).await?).await?;
+    assert!(page.contains("Mark as delivered"));
+    for id in [in_helsinki, nowhere] {
+        let response = get(show(id), &driver).await?;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert!(!text(response).await?.contains("x@example.com"));
+        let response = send(&app, Method::POST, &deliver(id), &driver, &[]).await?;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+    let missing = deliver(Uuid::from_u128(7));
+    let response = send(&app, Method::POST, &missing, &driver, &[]).await?;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    // Without a point: no orders, and none to take
+    let page = text(get(list.clone(), &other).await?).await?;
+    assert!(page.contains("You have no pickup point yet") && customers(&page).is_empty());
+    let response = get(show(in_turku), &other).await?;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let form = text(get("/admin/NewOrder".into(), &other).await?).await?;
+    assert!(form.contains("You have no open pickup point") && !form.contains("CreateOrder"));
+
+    // A promoter too sees them all, but delivers only their own
+    assert_eq!(
+        customers(&text(get(list.clone(), &both).await?).await?),
+        all
+    );
+    let page = text(get(show(in_helsinki), &both).await?).await?;
+    assert!(!page.contains("Mark as delivered"));
+    let response = send(&app, Method::POST, &deliver(in_helsinki), &both, &[]).await?;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(customers(&text(get(list, &boss).await?).await?), all);
+
+    for (id, session) in [(in_turku, &driver), (nowhere, &boss)] {
+        let response = send(&app, Method::POST, &deliver(id), session, &[]).await?;
+        assert_eq!(location(&response), show(id));
+    }
+    let delivered: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM orders WHERE delivered_at IS NOT NULL")
+            .fetch_all(&db)
+            .await?;
+    assert!(delivered.len() == 2 && !delivered.contains(&in_helsinki));
+    Ok(())
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_deliverer_takes_orders_for_their_points(db: PgPool) -> TestResult {
+    admin(&db).await?;
+    let zeta = disabled_product(&db).await?.to_string();
+    let helsinki = pickup_point(&db, "Helsinki", true).await?.to_string();
+    let turku = pickup_point(&db, "Turku", true).await?;
+    let app = site(db.clone(), false);
+    let driver = user_with(&db, "driver@example.com", (false, true, false)).await?;
+    sqlx::query("INSERT INTO pickup_point_deliverers VALUES ($1, $2)")
+        .bind(turku)
+        .bind(user_id(&db, "driver@example.com").await?)
+        .execute(&db)
+        .await?;
+    let form = text(send(&app, Method::GET, "/admin/NewOrder", &driver, &[]).await?).await?;
+    assert!(form.contains(&format!(
+        r#"<input type="hidden" name="pickupPoint" value="{turku}">"#
+    )));
+    assert!(!form.contains(&helsinki));
+    let create = "/admin/CreateOrder";
+    let mut fields: Vec<(&str, &str)> = CUSTOMER.to_vec();
+    fields.push((&zeta, "2"));
+    fields.push(("pickupPoint", &helsinki));
+    let response = send(&app, Method::POST, create, &driver, &fields).await?;
+    assert_eq!(response.status(), StatusCode::OK, "the form again");
+    let chosen = turku.to_string();
+    fields.pop();
+    fields.push(("pickupPoint", &chosen));
+    let response = send(&app, Method::POST, create, &driver, &fields).await?;
+    let response = send(&app, Method::GET, location(&response), &driver, &[]).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(text(response).await?.contains("Pickup point: Turku"));
     Ok(())
 }

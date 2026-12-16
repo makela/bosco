@@ -7,10 +7,14 @@ use crate::db::Roles;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Permission {
-    /// The order list and full order pages, with addresses and phones
+    /// The order list and full order pages, with addresses and phones; a
+    /// deliverer only their pickup points' orders, once points have
+    /// deliverers (`db::sees`)
     SeeOrders,
     /// An order taken on the customer's behalf, from the admin
     CreateOrders,
+    /// A deliverer only their pickup points' orders, as above
+    /// (`db::delivers`)
     MarkDelivered,
     /// Mark invoiced or paid, cancel, move to another pickup point, email
     /// the invoice again
@@ -45,6 +49,12 @@ impl Roles {
         self.admin
             || (self.deliverer && DELIVERER.contains(&permission))
             || (self.promoter && PROMOTER.contains(&permission))
+    }
+
+    /// Whether they see every order, or as a deliverer only their pickup
+    /// points' (`db::sees`)
+    pub fn sees_every_order(self) -> bool {
+        self.admin || self.promoter
     }
 
     /// A user without any role can log in but do nothing

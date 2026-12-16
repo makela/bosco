@@ -435,16 +435,21 @@ pub async fn require_permission(
     };
     if !user.roles.can(permission) {
         tracing::info!(user = %user.id, ?permission, "access denied");
-        let content = html! {
-            h1 { "Access denied" }
-            p { "Your login may not see this page." }
-            p { a href=(WELCOME) { "Back to the start" } }
-        };
-        let mut response = page(state, session, &content);
-        *response.status_mut() = StatusCode::FORBIDDEN;
-        return Ok(Err(response));
+        return Ok(Err(access_denied(state, session)));
     }
     Ok(Ok((user, session)))
+}
+
+/// The page for someone whose login may not see what they asked for
+pub fn access_denied(state: &AppState, session: Session) -> Response {
+    let content = html! {
+        h1 { "Access denied" }
+        p { "Your login may not see this page." }
+        p { a href=(WELCOME) { "Back to the start" } }
+    };
+    let mut response = page(state, session, &content);
+    *response.status_mut() = StatusCode::FORBIDDEN;
+    response
 }
 
 /// A step of a page's breadcrumb, a link or the page itself

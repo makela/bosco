@@ -1,4 +1,7 @@
-//! The admin's orders, the IHP app's `Admin/Controller/Orders.hs`:
+//! The admin's orders, the IHP app's `Admin/Controller/Orders.hs`. Once
+//! pickup points have deliverers, a deliverer sees, takes and delivers only
+//! the orders of their own points (`db::Reach`).
+//!
 //! - the list, `/admin/Orders` (`Admin/View/Orders/Index.hs`): a year's
 //!   orders that weren't cancelled, searched by the customer's name
 //!   or city, of one pickup point if chosen, sorted, and less those already
@@ -28,7 +31,7 @@ use chrono::{DateTime, Utc};
 use maud::{Markup, html};
 
 use crate::admin::{self, Crumb};
-use crate::db::{self, AtPoint, EmailJob, ListedOrder, Step, Unhandled};
+use crate::db::{self, AdminUser, AtPoint, EmailJob, ListedOrder, Reach, Step, Unhandled};
 use crate::permission::Permission;
 use crate::session::{FLASH_ERROR, FLASH_SUCCESS};
 use crate::views::{
@@ -170,8 +173,9 @@ pub fn year_select(years: std::ops::RangeInclusive<i32>, shown: i32) -> Markup {
 }
 
 /// The pickup points to choose from, also closed ones, the one shown
-/// selected; choosing one sends the form. Nothing without pickup points.
-pub fn point_select(points: &[db::PickupPoint], shown: AtPoint) -> Markup {
+/// selected; choosing one sends the form. Orders without a point are a
+/// choice for those who see them. Nothing without pickup points.
+pub fn point_select(points: &[db::PickupPoint], shown: AtPoint, every_order: bool) -> Markup {
     html! {
         @if !points.is_empty() {
             label {
@@ -183,7 +187,9 @@ pub fn point_select(points: &[db::PickupPoint], shown: AtPoint) -> Markup {
                             (point.name) @if !point.enabled { " (closed)" }
                         }
                     }
-                    option value="none" selected=[selected(shown == AtPoint::NotChosen)] { "not chosen" }
+                    @if every_order {
+                        option value="none" selected=[selected(shown == AtPoint::NotChosen)] { "not chosen" }
+                    }
                 }
             }
         }
@@ -201,8 +207,18 @@ struct ListView<'a> {
     years: std::ops::RangeInclusive<i32>,
     /// Every pickup point: without any, the list doesn't mention them
     points: &'a [db::PickupPoint],
+    /// Not only those of the user's points
+    every_order: bool,
     can_manage: bool,
     can_create: bool,
+}
+
+/// For a deliverer without a pickup point, when others have one
+fn no_point_page(title: &str) -> Markup {
+    html! {
+        (admin::breadcrumb(&[Crumb::link("Home", admin::WELCOME), Crumb::text(title)]))
+        p { "You have no open pickup point: ask an admin for one." }
+    }
 }
 
 /// The name of an order's pickup point; nothing for an order without one
@@ -232,7 +248,7 @@ fn list_page(state: &AppState, view: &ListView) -> Markup {
         (admin::breadcrumb(&crumbs))
         form method="GET" action="/admin/Orders" {
             (year_select(view.years.clone(), view.year))
-            (point_select(view.points, filter.at))
+            (point_select(view.points, filter.at, view.every_order))
             label {
                 "Sort by "
                 select name="ordering" onchange="this.form.submit()" {
@@ -322,11 +338,20 @@ pub async fn orders(
         paid: filter.exclude.1,
         delivered: filter.exclude.2,
     };
-    let points = db::pickup_points(&state.db).await?;
+    let sees = db::sees(&state.db, &user).await?;
+    if sees == Reach::Points(Vec::new()) {
+        let content = html! {
+            (admin::breadcrumb(&[Crumb::link("Home", admin::WELCOME), Crumb::text("Orders")]))
+            p { "You have no pickup point yet: ask an admin for one." }
+        };
+        return Ok(admin::page(&state, session, &content));
+    }
+    let points = sees.of(db::pickup_points(&state.db).await?);
     if !filter.knows_point(&points) {
         return Ok(bad_request());
     }
-    let orders = db::orders_of_year(&state.db, year, exclude, filter.at).await?;
+    let mut orders = db::orders_of_year(&state.db, year, exclude, filter.at).await?;
+    orders.retain(|order| sees.has(order.pickup_point_id));
     let orders = arrange(orders, &filter);
     let content = list_page(
         &state,
@@ -336,6 +361,7 @@ pub async fn orders(
             year,
             years,
             points: &points,
+            every_order: sees == Reach::All,
             can_manage: user.roles.can(Permission::ManageOrders),
             can_create: user.roles.can(Permission::CreateOrders),
         },
@@ -390,6 +416,8 @@ struct OrderView<'a> {
     /// Every pickup point, also closed ones
     points: &'a [db::PickupPoint],
     roles: db::Roles,
+    /// May mark it delivered
+    can_deliver: bool,
 }
 
 /// Where the order is collected, and for those who manage orders a choice
@@ -445,7 +473,7 @@ fn order_page(state: &AppState, view: &OrderView) -> Markup {
                 @if manage { (button("UpdateSendInvoiceOrder", "Send invoice")) }
                 @if manage && order.invoiced_at.is_none() { (button("UpdateInvoiceOrder", "Mark as invoiced")) }
                 @if manage && order.paid_at.is_none() { (button("UpdateMarkPaidOrder", "Mark as paid")) }
-                @if view.roles.can(Permission::MarkDelivered) && order.delivered_at.is_none() {
+                @if view.can_deliver && order.delivered_at.is_none() {
                     (button("UpdateDeliverOrder", "Mark as delivered"))
                 }
                 @if manage && order.paid_at.is_none() {
@@ -474,6 +502,13 @@ pub async fn show_order(
     let Some(invoice) = db::invoice(&state.db, id).await? else {
         return Ok(crate::not_found(State(state), headers).await);
     };
+    let point = invoice.pickup_point.as_ref().map(|point| point.id);
+    if !db::sees(&state.db, &user).await?.has(point) {
+        tracing::info!(user = %user.id, order = %id, "access denied: another point's order");
+        return Ok(admin::access_denied(&state, session));
+    }
+    let can_deliver = user.roles.can(Permission::MarkDelivered)
+        && db::delivers(&state.db, &user).await?.has(point);
     let jobs = db::email_jobs(&state.db, id).await?;
     let points = db::pickup_points(&state.db).await?;
     let content = order_page(
@@ -484,6 +519,7 @@ pub async fn show_order(
             jobs: &jobs,
             points: &points,
             roles: user.roles,
+            can_deliver,
         },
     );
     Ok(admin::page(&state, session, &content))
@@ -524,6 +560,15 @@ async fn step(
             Ok(found) => found,
             Err(response) => return Ok(response),
         };
+    if step == Step::Delivered {
+        let Some(point) = db::point_of_order(&state.db, id).await? else {
+            return Ok(crate::not_found(State(state), headers).await);
+        };
+        if !db::delivers(&state.db, &user).await?.has(point) {
+            tracing::info!(user = %user.id, order = %id, "access denied: another point's order");
+            return Ok(admin::access_denied(&state, session));
+        }
+    }
     if !db::mark(&state.db, id, step).await? {
         return Ok(crate::not_found(State(state), headers).await);
     }
@@ -697,16 +742,30 @@ fn new_order_page(state: &AppState, order: &NewOrder) -> Markup {
     )
 }
 
+/// The open points the user may take an order for; None for a deliverer
+/// with none of their own, whose order nobody would deliver
+async fn points_to_order(
+    state: &AppState,
+    user: &AdminUser,
+) -> Result<Option<Vec<db::PickupPoint>>> {
+    let delivers = db::delivers(&state.db, user).await?;
+    let points = delivers.of(db::open_pickup_points(&state.db).await?);
+    Ok((delivers == Reach::All || !points.is_empty()).then_some(points))
+}
+
 pub async fn new_order(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     uri: Uri,
 ) -> Result<Response> {
-    let (_, session) =
+    let (user, session) =
         match admin::require_permission(&state, &headers, &uri, Permission::CreateOrders).await? {
             Ok(found) => found,
             Err(response) => return Ok(response),
         };
+    let Some(points) = points_to_order(&state, &user).await? else {
+        return Ok(admin::page(&state, session, &no_point_page("New order")));
+    };
     let (producers, products) = db::whole_catalog(&state.db).await?;
     let content = new_order_page(
         &state,
@@ -715,7 +774,7 @@ pub async fn new_order(
             products: &products,
             quantities: &Default::default(),
             form: &CustomerForm::new_order(),
-            pickup: &Pickup::new(db::open_pickup_points(&state.db).await?),
+            pickup: &Pickup::new(points),
             no_products_selected: false,
         },
     );
@@ -736,6 +795,9 @@ pub async fn create_order(
             Ok(found) => found,
             Err(response) => return Ok(response),
         };
+    let Some(points) = points_to_order(&state, &user).await? else {
+        return Ok(admin::page(&state, session, &no_point_page("New order")));
+    };
     let params = form.map(|Form(params)| params).unwrap_or_default();
     let (producers, products) = db::whole_catalog(&state.db).await?;
     let Some(quantities) = crate::quantities(&params, &products) else {
@@ -749,7 +811,7 @@ pub async fn create_order(
         })
         .collect();
     let customer = crate::check(crate::customer_from(&params), crate::ORDER_CHECKS);
-    let pickup = crate::pickup_from(&state, &params).await?;
+    let pickup = crate::pickup_from(points, &params);
     if !customer.errors.is_empty() || pickup.error.is_some() || lines.is_empty() {
         let shown = lines.iter().map(|(p, q)| (p.id, *q)).collect();
         let content = new_order_page(

@@ -164,6 +164,102 @@ impl AtPoint {
     }
 }
 
+/// Which pickup points' orders a user sees, or delivers
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reach {
+    /// Every order, also those without a point
+    All,
+    Points(Vec<Uuid>),
+}
+
+impl Reach {
+    /// Whether it has an order with this pickup point, if any
+    pub fn has(&self, point: Option<Uuid>) -> bool {
+        match self {
+            Self::All => true,
+            Self::Points(ids) => point.is_some_and(|id| ids.contains(&id)),
+        }
+    }
+
+    /// Those of the points that are in it
+    pub fn of(&self, mut points: Vec<PickupPoint>) -> Vec<PickupPoint> {
+        points.retain(|point| self.has(Some(point.id)));
+        points
+    }
+}
+
+/// The orders a deliverer delivers, and may take: those of their points.
+/// All while no point has a deliverer, and for an admin.
+pub async fn delivers(db: &PgPool, user: &AdminUser) -> sqlx::Result<Reach> {
+    if user.roles.admin {
+        return Ok(Reach::All);
+    }
+    // In one query, so that a change between two can't show everything
+    let rows: Vec<(Uuid, Uuid)> =
+        sqlx::query_as("SELECT pickup_point_id, user_id FROM pickup_point_deliverers")
+            .fetch_all(db)
+            .await?;
+    if rows.is_empty() {
+        return Ok(Reach::All);
+    }
+    Ok(Reach::Points(
+        rows.into_iter()
+            .filter(|(_, deliverer)| *deliverer == user.id)
+            .map(|(point, _)| point)
+            .collect(),
+    ))
+}
+
+/// The orders a user who may see orders sees: a deliverer those they
+/// deliver, the others all
+pub async fn sees(db: &PgPool, user: &AdminUser) -> sqlx::Result<Reach> {
+    if user.roles.sees_every_order() {
+        return Ok(Reach::All);
+    }
+    delivers(db, user).await
+}
+
+/// The logins that are deliverers, A to Z, and their emails
+pub async fn deliverers(db: &PgPool) -> sqlx::Result<Vec<(Uuid, String)>> {
+    sqlx::query_as("SELECT id, email FROM users WHERE is_deliverer ORDER BY lower(email), id")
+        .fetch_all(db)
+        .await
+}
+
+/// The points' deliverers: a point and a user
+pub async fn point_deliverers(db: &PgPool) -> sqlx::Result<Vec<(Uuid, Uuid)>> {
+    sqlx::query_as("SELECT pickup_point_id, user_id FROM pickup_point_deliverers")
+        .fetch_all(db)
+        .await
+}
+
+/// Makes these the point's deliverers, instead of those it had; a login
+/// that isn't a deliverer is left out
+pub async fn set_point_deliverers(db: &PgPool, point: Uuid, users: &[Uuid]) -> sqlx::Result<()> {
+    let mut tx = db.begin().await?;
+    sqlx::query("DELETE FROM pickup_point_deliverers WHERE pickup_point_id = $1")
+        .bind(point)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO pickup_point_deliverers (pickup_point_id, user_id)
+         SELECT $1, id FROM users WHERE is_deliverer AND id = ANY($2)",
+    )
+    .bind(point)
+    .bind(users)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await
+}
+
+/// The order's pickup point, if it has one; None if there's no such order
+pub async fn point_of_order(db: &PgPool, order_id: Uuid) -> sqlx::Result<Option<Option<Uuid>>> {
+    sqlx::query_scalar("SELECT pickup_point_id FROM orders WHERE id = $1")
+        .bind(order_id)
+        .fetch_optional(db)
+        .await
+}
+
 /// Every pickup point, A to Z
 pub async fn pickup_points(db: &PgPool) -> sqlx::Result<Vec<PickupPoint>> {
     sqlx::query_as("SELECT id, name, details, enabled FROM pickup_points ORDER BY lower(name), id")
