@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use maud::{DOCTYPE, Markup, PreEscaped, html};
-use pulldown_cmark::{Event, Parser};
+use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use uuid::Uuid;
 
 use crate::db::{Customer, Invoice, NewCustomer, PickupPoint, Producer, Product, WelcomeMessage};
@@ -90,15 +90,58 @@ fn flash_message(site: &Site, flash: Flash) -> Markup {
 
 /// Markdown, as the welcome message, the producers' descriptions and the
 /// payment instructions are written. HTML in it is shown as text, as MMark
-/// in the IHP app doesn't pass it through either.
+/// in the IHP app doesn't pass it through either. A paragraph of pictures
+/// only has a class, for those on successive lines to be side by side.
 pub fn markdown(text: &str) -> Markup {
-    let events = Parser::new(text).map(|event| match event {
-        Event::Html(html) | Event::InlineHtml(html) => Event::Text(html),
-        other => other,
-    });
+    let mut events: Vec<Event> = Parser::new(text)
+        .map(|event| match event {
+            Event::Html(html) | Event::InlineHtml(html) => Event::Text(html),
+            other => other,
+        })
+        .collect();
+    let mut start = None;
+    for i in 0..events.len() {
+        match events[i] {
+            Event::Start(Tag::Paragraph) => start = Some(i),
+            Event::End(TagEnd::Paragraph) => {
+                if let Some(start) = start.take()
+                    && let Some(class) = pictures_class(&events[start + 1..i])
+                {
+                    events[start] = Event::Html(format!("<p class=\"{class}\">").into());
+                    events[i] = Event::Html("</p>\n".into());
+                }
+            }
+            _ => {}
+        }
+    }
     let mut out = String::new();
-    pulldown_cmark::html::push_html(&mut out, events);
+    pulldown_cmark::html::push_html(&mut out, events.into_iter());
     PreEscaped(out)
+}
+
+/// The class of a paragraph with nothing but pictures: one or several
+fn pictures_class(paragraph: &[Event]) -> Option<&'static str> {
+    let mut count = 0;
+    let mut in_picture = false;
+    for event in paragraph {
+        match event {
+            Event::Start(Tag::Image { .. }) => {
+                in_picture = true;
+                count += 1;
+            }
+            Event::End(TagEnd::Image) => in_picture = false,
+            // Its description
+            _ if in_picture => {}
+            Event::SoftBreak | Event::HardBreak => {}
+            Event::Text(text) if text.trim().is_empty() => {}
+            _ => return None,
+        }
+    }
+    match count {
+        0 => None,
+        1 => Some("picture"),
+        _ => Some("pictures"),
+    }
 }
 
 /// An amount in cents in the locale's way, like the IHP app's
@@ -601,5 +644,19 @@ mod tests {
         let html = markdown("**Tervetuloa** <script>alert(1)</script>").0;
         assert!(html.contains("<strong>Tervetuloa</strong>"));
         assert!(html.contains("&lt;script&gt;"), "{html}");
+    }
+
+    #[test]
+    fn markdown_tells_pictures_from_text() {
+        let one = "![Oliivi*puu*](/pictures/1.jpg)";
+        assert_eq!(
+            markdown(one).0,
+            "<p class=\"picture\"><img src=\"/pictures/1.jpg\" alt=\"Oliivipuu\" /></p>\n"
+        );
+        let two = markdown(&format!("Hei\n\n{one}\n{one}\n\nMoi {one}")).0;
+        assert!(two.starts_with("<p>Hei</p>\n<p class=\"pictures\"><img"));
+        assert!(two.contains("<p>Moi <img"), "{two}");
+        let escaped = markdown("![\"><script>](/pictures/1.jpg)").0;
+        assert!(!escaped.contains("<script>"), "{escaped}");
     }
 }

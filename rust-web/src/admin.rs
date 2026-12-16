@@ -440,6 +440,17 @@ pub async fn require_permission(
     Ok(Ok((user, session)))
 }
 
+/// What a page's script gets in place of `require_permission`'s response:
+/// in words, and without the login page or coming back to this address
+pub fn for_script(response: &Response) -> Response {
+    if response.status() == StatusCode::FORBIDDEN {
+        (StatusCode::FORBIDDEN, "Your login may not do this.").into_response()
+    } else {
+        let why = "You have been logged out. Copy your text, then log in again.";
+        (StatusCode::UNAUTHORIZED, why).into_response()
+    }
+}
+
 /// The page for someone whose login may not see what they asked for
 pub fn access_denied(state: &AppState, session: Session) -> Response {
     let content = html! {

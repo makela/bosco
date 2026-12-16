@@ -84,6 +84,12 @@ CREATE TABLE welcome_messages (
     published_at TIMESTAMP WITH TIME ZONE DEFAULT NOW() NOT NULL,
     is_ordering_enabled BOOLEAN DEFAULT false NOT NULL
 );
+CREATE TABLE pictures (
+    id UUID DEFAULT uuid_generate_v4() PRIMARY KEY NOT NULL,
+    content_type TEXT NOT NULL,
+    content BYTEA NOT NULL,
+    unused_since TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
 CREATE TABLE payment_instructions (
     id UUID DEFAULT uuid_generate_v4() PRIMARY KEY NOT NULL,
     published_at TIMESTAMP WITH TIME ZONE DEFAULT NOW() NOT NULL,

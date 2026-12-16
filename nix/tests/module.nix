@@ -100,7 +100,13 @@ let
         sockets = lib.attrNames (ours server.systemd.sockets);
       };
       expected = {
-        nginxLocations."/".proxyPass = "http://127.0.0.1:3301";
+        nginxLocations = {
+          "/".proxyPass = "http://127.0.0.1:3301";
+          "= /admin/CreatePicture" = {
+            proxyPass = "http://127.0.0.1:3301";
+            extraConfig = "client_max_body_size 21m;";
+          };
+        };
         sockets = [ ];
       };
     };
@@ -503,12 +509,14 @@ let
         {
           failed = failedAssertions config;
           warned = anyMessage "no longer needed" config.warnings;
-          locations = config.services.bosco.instances.fi.rustWeb.nginxLocations;
+          locations =
+            config.services.bosco.instances.fi.rustWeb.nginxLocations
+            == config.services.bosco.instances.fi.nginxLocations;
         };
       expected = {
         failed = [ ];
         warned = true;
-        locations."/".proxyPass = "http://127.0.0.1:3300";
+        locations = true;
       };
     };
 

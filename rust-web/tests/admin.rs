@@ -3178,3 +3178,144 @@ async fn a_deliverer_takes_orders_for_their_points(db: PgPool) -> TestResult {
     assert!(text(response).await?.contains("Pickup point: Turku"));
     Ok(())
 }
+
+/// A PNG, `see_through` or not
+fn png(see_through: bool) -> Vec<u8> {
+    let alpha = if see_through { 90 } else { 255 };
+    let picture = image::RgbaImage::from_pixel(30, 20, image::Rgba([9, 99, 9, alpha]));
+    let mut out = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
+async fn upload(
+    app: &Router,
+    session: &Session,
+    content: Vec<u8>,
+) -> Result<(StatusCode, String), Box<dyn std::error::Error>> {
+    let request = Request::post("/admin/CreatePicture")
+        .header(
+            header::COOKIE,
+            format!("{}={}", session::COOKIE, session.encrypt(&key())),
+        )
+        .body(Body::from(content))?;
+    let response = app.clone().oneshot(request).await?;
+    Ok((response.status(), text(response).await?))
+}
+
+#[sqlx::test(migrations = false)]
+async fn pictures_are_added_to_welcome_messages(db: PgPool) -> TestResult {
+    admin(&db).await?;
+    let app = site(db.clone(), false);
+    let promoter = user_with(&db, "promo@example.com", (false, false, true)).await?;
+    let driver = user_with(&db, "driver@example.com", (false, true, false)).await?;
+    let form = "/admin/NewWelcomeMessage";
+    let page = text(send(&app, Method::GET, form, &promoter, &[]).await?).await?;
+    assert!(page.contains(r#"data-address="/admin/CreatePicture" hidden>"#));
+    let payment = "/admin/NewPaymentInstruction";
+    let page = text(send(&app, Method::GET, payment, &promoter, &[]).await?).await?;
+    assert!(!page.contains("CreatePicture"));
+
+    let (status, address) = upload(&app, &promoter, png(false)).await?;
+    assert_eq!(status, StatusCode::CREATED);
+    assert!(address.starts_with("/pictures/") && address.ends_with(".jpg"));
+    let (_, clear) = upload(&app, &promoter, png(true)).await?;
+    assert!(clear.ends_with(".png"));
+
+    // Anyone sees it, and may keep it
+    let anyone = Session::default();
+    let response = send(&app, Method::GET, &address, &anyone, &[]).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "image/jpeg");
+    assert_eq!(
+        response.headers()[header::X_CONTENT_TYPE_OPTIONS],
+        "nosniff"
+    );
+    assert!(
+        response.headers()[header::CACHE_CONTROL]
+            .to_str()?
+            .contains("immutable")
+    );
+    let content = response.into_body().collect().await?.to_bytes();
+    assert!(content.starts_with(&[0xFF, 0xD8, 0xFF]));
+    for missing in [
+        format!("/pictures/{}.jpg", Uuid::nil()),
+        "/pictures/x".into(),
+    ] {
+        let response = send(&app, Method::GET, &missing, &anyone, &[]).await?;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    // Not a picture, too big, not allowed, logged out
+    let (status, why) = upload(&app, &promoter, b"<svg>".to_vec()).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(why.contains("must be a JPEG"));
+    let big = vec![0; bosco_web::pictures::MAX_BYTES + 1];
+    let (status, _) = upload(&app, &promoter, big).await?;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    let (status, _) = upload(&app, &driver, png(false)).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, why) = upload(&app, &anyone, png(false)).await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(why.contains("logged out"));
+    let (status, _) = upload(&site(db.clone(), true), &promoter, png(false)).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a demo");
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pictures")
+        .fetch_one(&db)
+        .await?;
+    assert_eq!(count, 2);
+
+    // The preview is as on the front page
+    let message = format!("![Puu]({address})");
+    let shown = format!(r#"<p class="picture"><img src="{address}" alt="Puu" /></p>"#);
+    let preview = "/admin/PreviewWelcomeMessage";
+    let fields = [("text", message.as_str())];
+    let response = send(&app, Method::POST, preview, &promoter, &fields).await?;
+    assert_eq!(text(response).await?.trim(), shown);
+    let response = send(&app, Method::POST, preview, &anyone, &fields).await?;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let create = "/admin/CreateWelcomeMessage";
+    send(&app, Method::POST, create, &promoter, &fields).await?;
+    let front = text(send(&app, Method::GET, "/", &anyone, &[]).await?).await?;
+    assert!(front.contains(&shown));
+    Ok(())
+}
+
+#[sqlx::test(migrations = false)]
+async fn pictures_go_a_day_after_their_last_use(db: PgPool) -> TestResult {
+    admin(&db).await?;
+    let used = bosco_web::db::create_picture(&db, "image/jpeg", b"1").await?;
+    let unused = bosco_web::db::create_picture(&db, "image/jpeg", b"2").await?;
+    let message = format!("![](/pictures/{used}.jpg)");
+    sqlx::query("INSERT INTO welcome_messages (text) VALUES ($1)")
+        .bind(message)
+        .execute(&db)
+        .await?;
+    let a_day_passes = || {
+        sqlx::query("UPDATE pictures SET unused_since = unused_since - INTERVAL '25 hours'")
+            .execute(&db)
+    };
+    let left = || {
+        sqlx::query_as::<_, (Uuid, bool)>("SELECT id, unused_since IS NOT NULL FROM pictures")
+            .fetch_all(&db)
+    };
+    let clean = || bosco_web::db::delete_unused_pictures(&db);
+
+    // Both just added: an unsaved message may have the unused one
+    assert_eq!(clean().await?, 0);
+    assert_eq!(left().await?.len(), 2);
+    a_day_passes().await?;
+    assert_eq!(clean().await?, 1);
+    assert_eq!(left().await?, [(used, false)], "not {unused}");
+
+    // Taken out of the text: a day to put it back
+    sqlx::query("DELETE FROM welcome_messages")
+        .execute(&db)
+        .await?;
+    assert_eq!(clean().await?, 0);
+    assert_eq!(left().await?, [(used, true)]);
+    a_day_passes().await?;
+    assert_eq!(clean().await?, 1);
+    assert!(left().await?.is_empty());
+    Ok(())
+}

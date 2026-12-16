@@ -22,6 +22,7 @@ pub mod l10n;
 pub mod mail;
 pub mod password;
 pub mod permission;
+pub mod pictures;
 pub mod privacy;
 pub mod query;
 pub mod session;
@@ -579,6 +580,9 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route("/CreateEmail", post(create_email))
         .route("/Unsubscribe", get(new_unsubscribe).post(unsubscribe))
         .route("/PrivacyNotice", get(privacy_notice))
+        .route("/pictures/{file}", get(pictures::show))
+        .route(admin_texts::CREATE_PICTURE, post(pictures::create))
+        .route(admin_texts::PREVIEW, post(admin_texts::preview))
         // The methods IHP's AutoRoute takes for each
         .route(
             admin::NEW_SESSION,

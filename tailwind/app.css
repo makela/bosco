@@ -274,6 +274,34 @@ a.btn-small.danger, button.btn-small.danger, input[type=submit].btn-small.danger
   @apply block text-sm text-gray-600;
 }
 
+/* Pictures in a text written in Markdown: one at its own size, at most as
+   wide as the page, several side by side where there's room */
+p.picture img, p.pictures img {
+  @apply rounded-md;
+}
+
+p.pictures {
+  @apply grid items-start gap-4;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+}
+
+/* The same in a welcome message's form, as wide as the front page */
+.picture-tools:not([hidden]) {
+  @apply flex flex-wrap items-center gap-3;
+}
+
+.picture-tools [role=status] {
+  @apply text-sm text-gray-600;
+}
+
+.text-preview > p {
+  @apply px-0 mb-2 font-medium text-gray-700;
+}
+
+.text-preview > div {
+  @apply max-w-4xl rounded-md border border-gray-300;
+}
+
 /* A quiet line above a public form's button, lined up with the fields */
 p.form-note {
   @apply px-0 text-sm text-gray-600;

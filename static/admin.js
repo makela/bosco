@@ -33,3 +33,96 @@ document.addEventListener('DOMContentLoaded', function () {
             + date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     });
 });
+
+// A welcome message's form: adding pictures to the text, and a preview. Both
+// parts are hidden without this script.
+document.addEventListener('DOMContentLoaded', function () {
+    var tools = document.querySelector('.js-pictures');
+    if (!tools) return;
+    var text = tools.closest('form').querySelector('textarea');
+    var button = tools.querySelector('button');
+    var input = tools.querySelector('input[type=file]');
+    var status = tools.querySelector('[role=status]');
+    var preview = document.querySelector('.js-preview');
+    var MAX_MB = 20;
+    var DESCRIPTION = 'Description';
+
+    // The server's answer as text, or an error that says what went wrong
+    function post(address, body) {
+        return fetch(address, { method: 'POST', body: body }).then(function (response) {
+            return response.text().then(function (answer) {
+                if (response.ok) return answer;
+                var plain = (response.headers.get('Content-Type') || '').startsWith('text/plain');
+                if (response.status === 413) answer = 'The picture is too big: at most ' + MAX_MB + ' MB.';
+                else if (!plain || !answer) answer = 'Something went wrong. Try again.';
+                throw new Error(answer);
+            });
+        }, function () {
+            throw new Error('No connection to the site. Try again.');
+        });
+    }
+
+    // Puts the picture after the line the cursor is on: beside a picture
+    // that is there, or else as its own paragraph. Its description is
+    // selected, to write over.
+    function insert(address) {
+        var value = text.value;
+        var end = value.indexOf('\n', text.selectionEnd);
+        if (end < 0) end = value.length;
+        var before = value.slice(0, end);
+        var after = value.slice(end);
+        var line = before.slice(before.lastIndexOf('\n') + 1);
+        var gap = '\n\n';
+        if (!before.trim()) gap = '';
+        else if (/^!\[.*\]\(.*\)\s*$/.test(line)) gap = '\n';
+        else if (!line.trim()) gap = /\n\s*\n$/.test(before) ? '' : '\n';
+        var rest = !after.trim() || /^\n\s*(\n|!\[)/.test(after) ? '' : '\n';
+        text.setRangeText(gap + '![' + DESCRIPTION + '](' + address + ')' + rest, end, end);
+        var start = end + gap.length + 2;
+        text.focus();
+        text.setSelectionRange(start, start + DESCRIPTION.length);
+        show();
+    }
+
+    button.addEventListener('click', function () { input.click(); });
+    input.addEventListener('change', function () {
+        var files = Array.from(input.files);
+        input.value = '';
+        button.disabled = true;
+        // One at a time, to keep their order
+        files.reduce(function (before, file, i) {
+            return before.then(function () {
+                status.textContent = 'Adding picture ' + (i + 1) + '/' + files.length + '…';
+                if (file.size > MAX_MB * 1024 * 1024) {
+                    throw new Error('The picture is too big: at most ' + MAX_MB + ' MB.');
+                }
+                return post(tools.dataset.address, file).then(insert);
+            });
+        }, Promise.resolve()).then(function () {
+            status.textContent = files.length
+                ? 'Added. Write over "' + DESCRIPTION + '" what the picture shows, for those who can\'t see it.'
+                : '';
+        }, function (error) {
+            status.textContent = error.message;
+        }).then(function () { button.disabled = false; });
+    });
+
+    // The text as the front page shows it, a moment after the last change
+    var latest = 0;
+    function show() {
+        var mine = ++latest;
+        post(preview.dataset.address, new URLSearchParams({ text: text.value })).then(function (html) {
+            if (mine === latest) preview.querySelector('div').innerHTML = html;
+        }, function (error) {
+            if (mine === latest) preview.querySelector('div').textContent = error.message;
+        });
+    }
+    var waiting;
+    text.addEventListener('input', function () {
+        clearTimeout(waiting);
+        waiting = setTimeout(show, 400);
+    });
+    tools.hidden = false;
+    preview.hidden = false;
+    show();
+});

@@ -1861,3 +1861,48 @@ pub async fn person_data(db: &PgPool, id: Uuid) -> sqlx::Result<PersonData> {
     }
     Ok(PersonData { records, orders })
 }
+
+/// Saves a picture for the texts, unused until one has it
+pub async fn create_picture(db: &PgPool, content_type: &str, content: &[u8]) -> sqlx::Result<Uuid> {
+    sqlx::query_scalar("INSERT INTO pictures (content_type, content) VALUES ($1, $2) RETURNING id")
+        .bind(content_type)
+        .bind(content)
+        .fetch_one(db)
+        .await
+}
+
+/// A picture's content type and content
+pub async fn picture(db: &PgPool, id: Uuid) -> sqlx::Result<Option<(String, Vec<u8>)>> {
+    sqlx::query_as("SELECT content_type, content FROM pictures WHERE id = $1")
+        .bind(id)
+        .fetch_optional(db)
+        .await
+}
+
+/// Deletes the pictures that no text has used for a day, and notes which
+/// ones are unused from now on, or used again. Tells how many it deleted.
+pub async fn delete_unused_pictures(db: &PgPool) -> sqlx::Result<u64> {
+    let deleted = sqlx::query(
+        "WITH texts AS (
+             SELECT text FROM welcome_messages
+             UNION ALL SELECT text FROM payment_instructions
+             UNION ALL SELECT text FROM privacy_notices
+             UNION ALL SELECT description FROM producers
+         ), used AS (
+             SELECT id FROM pictures WHERE EXISTS (
+                 SELECT 1 FROM texts WHERE strpos(text, '/pictures/' || pictures.id) > 0
+             )
+         ), used_again AS (
+             UPDATE pictures SET unused_since = NULL
+             WHERE unused_since IS NOT NULL AND id IN (SELECT id FROM used)
+         ), left_out AS (
+             UPDATE pictures SET unused_since = NOW()
+             WHERE unused_since IS NULL AND id NOT IN (SELECT id FROM used)
+         )
+         DELETE FROM pictures
+         WHERE unused_since < NOW() - INTERVAL '1 day' AND id NOT IN (SELECT id FROM used)",
+    )
+    .execute(db)
+    .await?;
+    Ok(deleted.rows_affected())
+}

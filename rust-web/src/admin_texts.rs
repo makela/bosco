@@ -8,6 +8,9 @@
 //! translations. The lists are on one page: IHP's split them into pages of
 //! 50, which these never reach.
 //!
+//! A welcome message can have pictures (`pictures.rs`): its form adds them
+//! to the text, and previews it.
+//!
 //! On a demo, everyone is an admin, so a visitor can't put their own words
 //! or bank account in front of others: only ordering can be opened and
 //! closed, and the demo's invoices show fake payment details whatever is
@@ -30,6 +33,11 @@ use crate::query;
 use crate::session::{FLASH_ERROR, FLASH_SUCCESS, Session};
 use crate::views::markdown;
 use crate::{AppState, Result};
+
+/// Where a welcome message's form sends a picture
+pub const CREATE_PICTURE: &str = "/admin/CreatePicture";
+/// And its text, for the preview
+pub const PREVIEW: &str = "/admin/PreviewWelcomeMessage";
 
 /// Their names in addresses, forms and messages, as IHP's generator made
 /// them
@@ -221,6 +229,7 @@ fn form(state: &AppState, kind: TextKind, text: &Published, editing: bool) -> Ma
                     p class="text-gray-600 text-xs italic" { "The demo's welcome text is fixed. You can still open and close ordering." }
                 }
             }
+            @if kind == TextKind::Welcome && !fixed { (picture_tools()) }
             @if let Some(open) = text.is_ordering_enabled {
                 @let field = format!("{}_isOrderingEnabled", n.form);
                 div class="flex flex-col my-6 space-y-2" id={ "form-group-" (field) } {
@@ -242,6 +251,39 @@ fn form(state: &AppState, kind: TextKind, text: &Published, editing: bool) -> Ma
             }
         }
     }
+}
+
+/// Adding pictures to the text, and its preview: `static/admin.js` shows
+/// them and makes them work
+fn picture_tools() -> Markup {
+    html! {
+        div class="picture-tools js-pictures" data-address=(CREATE_PICTURE) hidden {
+            button type="button" class="btn-small" { "Add pictures" }
+            input type="file" accept=(crate::pictures::ACCEPT) multiple hidden;
+            span role="status" {}
+        }
+        div class="text-preview js-preview" data-address=(PREVIEW) hidden {
+            p { "Preview" }
+            div {}
+        }
+    }
+}
+
+/// The text of a welcome message's form as the front page would show it
+pub async fn preview(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    uri: Uri,
+    form: std::result::Result<Form<crate::Params>, FormRejection>,
+) -> Result<Response> {
+    if let Err(response) = require_allowed(&state, &headers, &uri).await? {
+        return Ok(admin::for_script(&response));
+    }
+    let Ok(Form(fields)) = form else {
+        return Ok(bad_request());
+    };
+    let text = fields.get("text").map_or("", String::as_str);
+    Ok(markdown(text).into_response())
 }
 
 pub async fn new(

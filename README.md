@@ -130,21 +130,20 @@ The addresses below are examples; use the real ones.
     virtualHosts."tilaus.example.fi" = {
       enableACME = true;
       forceSSL = true;
-      locations."/".proxyPass = "http://127.0.0.1:3300";
+      locations = config.services.bosco.instances.fi.nginxLocations;
     };
     virtualHosts."commande.example.fr" = {
       enableACME = true;
       forceSSL = true;
-      locations."/".proxyPass = "http://127.0.0.1:3301";
+      locations = config.services.bosco.instances.fr.nginxLocations;
     };
     virtualHosts."staging.tilaus.example.fi" = {
       enableACME = true;
       forceSSL = true;
       basicAuthFile = "/var/lib/secrets/bosco/staging.htpasswd";
-      locations."/".proxyPass = "http://127.0.0.1:3302";
+      locations = config.services.bosco.instances.staging.nginxLocations;
       extraConfig = "add_header X-Robots-Tag noindex;";
     };
-    # The same as locations."/".proxyPass = "http://127.0.0.1:3303"
     virtualHosts."demo.tilaus.example.fi" = {
       enableACME = true;
       forceSSL = true;
@@ -268,6 +267,23 @@ and instructions, which the order form, the invoice and its email show.
 
 Add the points before opening ordering: orders taken without any don't get
 one later by themselves.
+
+### Pictures in the welcome message
+
+"Add pictures" in a welcome message's form puts photos in its text, where
+the cursor is, and the preview under it shows the result. Pictures on
+successive lines are side by side where there's room. The text between the
+brackets, `![Description](/pictures/….jpg)`, is for those who can't see the
+picture.
+
+- JPEG, PNG and WebP files of at most 20 MB. Each is made at most 1600
+  pixels wide and high and saved anew, without the camera's details, such as
+  where it was taken (`rust-web/src/pictures.rs`).
+- They are in the database (`pictures`), so its backup has them. One that no
+  text has used for a day is deleted.
+- nginx takes 10 MB by default on NixOS; an instance's `nginxLocations`, as
+  in the configuration above, let a photo be 20 MB.
+- A demo takes no pictures.
 
 ### Customers' data
 

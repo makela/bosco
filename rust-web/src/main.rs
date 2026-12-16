@@ -52,6 +52,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .max_connections(5)
         .connect(&database_url)
         .await?;
+    tokio::spawn(bosco_web::pictures::clean_up(db.clone()));
     let state = Arc::new(AppState {
         db,
         site: Site {

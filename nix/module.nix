@@ -94,11 +94,27 @@ let
         nginxLocations = lib.mkOption {
           type = lib.types.attrsOf (lib.types.attrsOf lib.types.str);
           readOnly = true;
-          default."/".proxyPass = "http://${listenAddressOf config.host config.port}";
-          defaultText = lib.literalExpression ''{ "/".proxyPass = "http://127.0.0.1:3300"; }'';
+          default = {
+            "/".proxyPass = "http://${listenAddressOf config.host config.port}";
+            # A photo for a welcome message may be 20 MB, which the site
+            # checks; nginx's limit for the rest is NixOS's 10 MB
+            "= /admin/CreatePicture" = {
+              proxyPass = "http://${listenAddressOf config.host config.port}";
+              extraConfig = "client_max_body_size 21m;";
+            };
+          };
+          defaultText = lib.literalExpression ''
+            {
+              "/".proxyPass = "http://127.0.0.1:3300";
+              "= /admin/CreatePicture" = {
+                proxyPass = "http://127.0.0.1:3300";
+                extraConfig = "client_max_body_size 21m;";
+              };
+            }
+          '';
           description = ''
             The instance's nginx locations: everything to the site, the static
-            files included. For an nginx virtual host:
+            files included, and photos of up to 20 MB in the admin. For an nginx virtual host:
             locations = config.services.bosco.instances.<name>.nginxLocations;
           '';
         };
