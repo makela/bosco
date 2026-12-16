@@ -3,8 +3,10 @@
 //! to write the first one starts from. The farm, Bosco Falconeria in
 //! Sicily, is the controller; the local organizers who take orders and
 //! deliver them act for it. The parts in [brackets] are each instance's to
-//! fill in. Under Italian law: the Garante, and 10 years for the accounts
-//! (art. 2220 of the Civil Code).
+//! fill in, or to leave out when it isn't so: a deliverer sees only their
+//! pickup point's orders once points have deliverers (`db::sees`). Under
+//! Italian law: the Garante, and 10 years for the accounts (art. 2220 of the
+//! Civil Code).
 
 use crate::l10n::Locale;
 
@@ -33,7 +35,7 @@ Tietosuoja-asiat: [tilan sähköpostiosoite]
 ## Kuka näkee tietosi
 
 - Bosco Falconeria.
-- Tilaukset Suomessa keräävät ja toimittavat paikalliset järjestäjät [nimi ja yhteystiedot]. He käsittelevät tietoja tilan puolesta ja vain tilauksia ja toimituksia varten (henkilötietojen käsittelijät, 28 artikla).
+- Tilaukset Suomessa keräävät ja toimittavat paikalliset järjestäjät [nimi ja yhteystiedot]. He käsittelevät tietoja tilan puolesta ja vain tilauksia ja toimituksia varten (henkilötietojen käsittelijät, 28 artikla). [Noutopaikan jakelija näkee vain oman noutopaikkansa tilaukset.]
 - Palvelin- ja sähköpostipalvelut [palveluntarjoajat], jotka ovat EU:ssa. Tietoja ei siirretä EU:n ja ETA:n ulkopuolelle.
 
 Emme myy tietojasi emmekä anna niitä muiden markkinointiin.
@@ -71,7 +73,7 @@ Privacy contact: [the farm's email address]
 ## Who sees your details
 
 - Bosco Falconeria.
-- The local organizers who collect and deliver the orders in [country]: [name and contact details]. They handle your details on the farm's behalf, only for orders and deliveries (processors, Article 28).
+- The local organizers who collect and deliver the orders in [country]: [name and contact details]. They handle your details on the farm's behalf, only for orders and deliveries (processors, Article 28). [A pickup point's deliverer sees only that point's orders.]
 - The server and email services, [providers], in the EU. Your details aren't transferred outside the EU and EEA.
 
 We never sell your details or give them to others for their marketing.
@@ -109,7 +111,7 @@ Contact pour la protection des données : [adresse e-mail de l'exploitation]
 ## Qui voit vos données
 
 - Bosco Falconeria.
-- Les organisateurs locaux qui recueillent et livrent les commandes en [pays] : [nom et coordonnées]. Ils traitent vos données pour le compte de l'exploitation, uniquement pour les commandes et les livraisons (sous-traitants, article 28).
+- Les organisateurs locaux qui recueillent et livrent les commandes en [pays] : [nom et coordonnées]. Ils traitent vos données pour le compte de l'exploitation, uniquement pour les commandes et les livraisons (sous-traitants, article 28). [Le livreur d'un point de retrait ne voit que les commandes de ce point.]
 - Les services d'hébergement et d'e-mail, [prestataires], situés dans l'UE. Vos données ne sont pas transférées hors de l'UE et de l'EEE.
 
 Nous ne vendons jamais vos données et ne les cédons à personne pour son marketing.
