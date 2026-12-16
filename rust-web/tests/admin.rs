@@ -2878,3 +2878,99 @@ async fn an_order_taken_in_the_admin_has_a_pickup_point(db: PgPool) -> TestResul
     assert_eq!(points, [Some(turku.parse()?)]);
     Ok(())
 }
+
+/// Two points with an order each, and an order without a point: the lists
+/// can be narrowed to each
+#[sqlx::test(migrations = false)]
+async fn the_lists_by_pickup_point(db: PgPool) -> TestResult {
+    admin(&db).await?;
+    for (name, price) in [("Aino", 100), ("Bertta", 200), ("Cecilia", 300)] {
+        listed_order(&db, name, "2026-02-01 12:00:00+00", price, "").await?;
+        sqlx::query(
+            "UPDATE customers SET email = lower($1) || '@example.com' WHERE first_name = $1",
+        )
+        .bind(name)
+        .execute(&db)
+        .await?;
+    }
+    listed_order(&db, "Gone", "2026-02-01 12:00:00+00", 400, "cancelled_at").await?;
+    let app = site(db.clone(), false);
+    let promoter = user_with(&db, "promo@example.com", (false, false, true)).await?;
+    let page = |uri: String| {
+        let app = app.clone();
+        let session = promoter.clone();
+        async move { text(send(&app, Method::GET, &uri, &session, &[]).await?).await }
+    };
+    // Without points, nothing of them
+    for uri in [
+        "/admin/Orders",
+        "/admin/EmailsForDeliveryInfo",
+        "/admin/OrderedProducts",
+    ] {
+        let page = page(uri.to_string()).await?;
+        assert!(!page.to_lowercase().contains("pickup"), "{page}");
+    }
+
+    let helsinki = pickup_point(&db, "Helsinki", true).await?;
+    let turku = pickup_point(&db, "Turku", false).await?;
+    pickup_point(&db, "Oulu", true).await?;
+    for (name, point) in [("Aino", helsinki), ("Bertta", turku), ("Gone", turku)] {
+        sqlx::query(
+            "UPDATE orders SET pickup_point_id = $1
+             WHERE customer_id = (SELECT id FROM customers WHERE first_name = $2)",
+        )
+        .bind(point)
+        .bind(name)
+        .execute(&db)
+        .await?;
+    }
+    let list = page("/admin/Orders".to_string()).await?;
+    assert_eq!(
+        customers(&list),
+        ["Aino Aalto", "Bertta Aalto", "Cecilia Aalto"]
+    );
+    assert!(list.contains("<th>City</th><th>Pickup point</th>"));
+    assert!(list.contains("<td>Bertta Aalto</td><td>Helsinki</td><td>Turku</td>"));
+    assert!(list.contains("<td>Cecilia Aalto</td><td>Helsinki</td><td></td>"));
+    let none = "none".to_string();
+    for (point, name, email) in [
+        (helsinki.to_string(), "Aino Aalto", "aino@example.com"),
+        (turku.to_string(), "Bertta Aalto", "bertta@example.com"),
+        (none, "Cecilia Aalto", "cecilia@example.com"),
+    ] {
+        let list = page(format!("/admin/Orders?pickupPoint={point}")).await?;
+        assert_eq!(customers(&list), [name]);
+        assert!(
+            list.contains(&format!(r#"<option value="{point}" selected="selected">"#)),
+            "{list}"
+        );
+        let emails = page(format!("/admin/EmailsForDeliveryInfo?pickupPoint={point}")).await?;
+        assert!(emails.contains(&format!("<p>{email}</p>")), "{emails}");
+    }
+    let emails = page("/admin/EmailsForDeliveryInfo?pickupPoint=".to_string()).await?;
+    assert!(emails.contains("<p>aino@example.com, bertta@example.com, cecilia@example.com</p>"));
+
+    // A column for each point with orders that year
+    let products = page("/admin/OrderedProducts".to_string()).await?;
+    assert!(
+        products.contains(
+            "<tr><th></th><th>Helsinki</th><th>Turku</th><th>Not chosen</th><th>Total</th></tr>"
+        ),
+        "{products}"
+    );
+    for row in [[2, 0, 0, 2], [0, 2, 0, 2], [0, 0, 2, 2]] {
+        let row = row.map(|n| format!("<td>{n}</td>")).concat();
+        assert!(products.contains(&format!("<td>Oil (1 l)</td>{row}")));
+    }
+    let products = page("/admin/OrderedProducts?year=2025".to_string()).await?;
+    assert!(products.contains("<p>No orders.</p>"));
+
+    for uri in ["/admin/Orders", "/admin/EmailsForDeliveryInfo"] {
+        for bad in ["turku".to_string(), Uuid::from_u128(7).to_string()] {
+            let uri = format!("{uri}?pickupPoint={bad}");
+            let response = send(&app, Method::GET, &uri, &promoter, &[]).await?;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{uri}");
+        }
+    }
+    Ok(())
+}

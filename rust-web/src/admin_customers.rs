@@ -26,7 +26,7 @@ use maud::{Markup, html};
 use uuid::Uuid;
 
 use crate::admin::{self, Crumb};
-use crate::admin_orders::{Filter, date_time, year_select};
+use crate::admin_orders::{Filter, date_time, point_select, year_select};
 use crate::db::{self, AdminCustomer, NewCustomer};
 use crate::permission::Permission;
 use crate::session::{FLASH_ERROR, FLASH_SUCCESS, Session};
@@ -589,7 +589,8 @@ pub async fn delete_by_post(
 }
 
 /// The emails of the year's customers, comma-separated to paste into an
-/// email's recipients: to tell them their order is on its way
+/// email's recipients: to tell them their order is on its way, or where and
+/// when to collect it, of one pickup point's if chosen
 pub async fn delivery_emails(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -605,7 +606,11 @@ pub async fn delivery_emails(
     };
     let years = db::order_years(&state.db).await?;
     let year = filter.year.unwrap_or(*years.end());
-    let emails = db::delivery_emails(&state.db, year).await?;
+    let points = db::pickup_points(&state.db).await?;
+    if !filter.knows_point(&points) {
+        return Ok(StatusCode::BAD_REQUEST.into_response());
+    }
+    let emails = db::delivery_emails(&state.db, year, filter.at).await?;
     let content = html! {
         (admin::breadcrumb(&[
             Crumb::link("Home", admin::WELCOME),
@@ -613,6 +618,7 @@ pub async fn delivery_emails(
         ]))
         form method="GET" action="/admin/EmailsForDeliveryInfo" {
             (year_select(years, year))
+            (point_select(&points, filter.at))
         }
         p { (emails.join(", ")) }
     };

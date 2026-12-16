@@ -253,6 +253,11 @@ and instructions, which the order form, the invoice and its email show.
   orders can't be deleted.
 - An admin can move an order to another point on the order's page. The
   customer isn't told: email the invoice again.
+- The order list shows the point and can be narrowed to one, or to orders
+  without any. So can *Emails for delivery info*, to tell one point's
+  customers when to collect their orders.
+- *All ordered products* has the year's totals for each point: what to take
+  where.
 - Orders from before there were pickup points have none.
 
 Add the points before opening ordering: orders taken without any don't get

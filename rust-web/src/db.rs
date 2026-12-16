@@ -143,6 +143,27 @@ impl PickupPoint {
     }
 }
 
+/// Which orders a list is of, by where they're collected
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum AtPoint {
+    #[default]
+    Any,
+    /// Those without a pickup point
+    NotChosen,
+    Point(Uuid),
+}
+
+impl AtPoint {
+    /// For the queries' `($n OR pickup_point_id IS NOT DISTINCT FROM $m)`
+    fn binds(self) -> (bool, Option<Uuid>) {
+        match self {
+            Self::Any => (true, None),
+            Self::NotChosen => (false, None),
+            Self::Point(id) => (false, Some(id)),
+        }
+    }
+}
+
 /// Every pickup point, A to Z
 pub async fn pickup_points(db: &PgPool) -> sqlx::Result<Vec<PickupPoint>> {
     sqlx::query_as("SELECT id, name, details, enabled FROM pickup_points ORDER BY lower(name), id")
@@ -605,6 +626,7 @@ pub struct ListedOrder {
     pub reverse_name: String,
     pub billing_name: String,
     pub city: String,
+    pub pickup_point_id: Option<Uuid>,
     /// The sum of its lines, in cents
     pub price: i64,
 }
@@ -618,15 +640,19 @@ pub struct Unhandled {
 }
 
 /// The year's orders that weren't cancelled (the year in UTC), less those
-/// handled in the ways `exclude` says, in no particular order
+/// handled in the ways `exclude` says and those collected elsewhere than
+/// `at`, in no particular order
 pub async fn orders_of_year(
     db: &PgPool,
     year: i32,
     exclude: Unhandled,
+    at: AtPoint,
 ) -> sqlx::Result<Vec<ListedOrder>> {
+    let (anywhere, point) = at.binds();
     sqlx::query_as(
         "SELECT orders.id, ordered_at, invoiced_at, paid_at, delivered_at,
                 first_name, last_name, reverse_name, billing_name, city,
+                pickup_point_id,
                 COALESCE((SELECT SUM(unit_price::int8 * quantity) FROM ordered_products
                           WHERE order_id = orders.id), 0)::int8 AS price
          FROM orders JOIN customers ON customers.id = orders.customer_id
@@ -635,12 +661,15 @@ pub async fn orders_of_year(
            AND ordered_at < make_timestamptz($1 + 1, 1, 1, 0, 0, 0, 'UTC')
            AND (NOT $2 OR invoiced_at IS NULL)
            AND (NOT $3 OR paid_at IS NULL)
-           AND (NOT $4 OR delivered_at IS NULL)",
+           AND (NOT $4 OR delivered_at IS NULL)
+           AND ($5 OR pickup_point_id IS NOT DISTINCT FROM $6)",
     )
     .bind(year)
     .bind(exclude.invoiced)
     .bind(exclude.paid)
     .bind(exclude.delivered)
+    .bind(anywhere)
+    .bind(point)
     .fetch_all(db)
     .await
 }
@@ -736,17 +765,83 @@ pub async fn whole_catalog(db: &PgPool) -> sqlx::Result<(Vec<Producer>, Vec<Prod
     Ok((producers, products))
 }
 
-/// A product's ordered quantities, per year, in orders that weren't
-/// cancelled
+/// How many of a product were ordered, in orders that weren't cancelled,
+/// for each `K`: a year, or a pickup point (None: not chosen)
 #[derive(Debug)]
-pub struct ProductYears {
+pub struct ProductCounts<K> {
     pub product: Product,
-    pub by_year: HashMap<i32, i64>,
+    pub counts: HashMap<K, i64>,
+}
+
+/// The counts by product, in display order, and the producers of these in
+/// display order
+async fn by_product<K: Eq + std::hash::Hash>(
+    db: &PgPool,
+    rows: impl Iterator<Item = (Product, K, i64)>,
+) -> sqlx::Result<(Vec<Producer>, Vec<ProductCounts<K>>)> {
+    let mut products: Vec<ProductCounts<K>> = Vec::new();
+    for (product, key, quantity) in rows {
+        match products.iter_mut().find(|p| p.product.id == product.id) {
+            Some(known) => {
+                known.counts.insert(key, quantity);
+            }
+            None => products.push(ProductCounts {
+                counts: HashMap::from([(key, quantity)]),
+                product,
+            }),
+        }
+    }
+    products.sort_by_key(|p| product_order(&p.product));
+    let ids: Vec<Uuid> = products.iter().map(|p| p.product.producer_id).collect();
+    let mut producers: Vec<Producer> =
+        sqlx::query_as("SELECT id, name, description FROM producers WHERE id = ANY($1)")
+            .bind(&ids)
+            .fetch_all(db)
+            .await?;
+    sort_producers(&mut producers);
+    Ok((producers, products))
+}
+
+/// The products ordered in a year (in UTC), with how many of each are
+/// collected at each pickup point; and the producers of these
+pub async fn products_by_point(
+    db: &PgPool,
+    year: i32,
+) -> sqlx::Result<(Vec<Producer>, Vec<ProductCounts<Option<Uuid>>>)> {
+    #[derive(FromRow)]
+    struct Row {
+        #[sqlx(flatten)]
+        product: Product,
+        pickup_point_id: Option<Uuid>,
+        quantity: i64,
+    }
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT products.id, producer_id, name, description, package, price, ordering,
+                pickup_point_id, SUM(quantity)::int8 AS quantity
+         FROM ordered_products
+         JOIN orders ON orders.id = ordered_products.order_id
+         JOIN products ON products.id = ordered_products.product_id
+         WHERE cancelled_at IS NULL
+           AND ordered_at >= make_timestamptz($1, 1, 1, 0, 0, 0, 'UTC')
+           AND ordered_at < make_timestamptz($1 + 1, 1, 1, 0, 0, 0, 'UTC')
+         GROUP BY products.id, pickup_point_id",
+    )
+    .bind(year)
+    .fetch_all(db)
+    .await?;
+    by_product(
+        db,
+        rows.into_iter()
+            .map(|row| (row.product, row.pickup_point_id, row.quantity)),
+    )
+    .await
 }
 
 /// Every product ever ordered, in display order, with how many of it were
 /// ordered each year (in UTC), and the producers of these in display order
-pub async fn ordered_products(db: &PgPool) -> sqlx::Result<(Vec<Producer>, Vec<ProductYears>)> {
+pub async fn ordered_products(
+    db: &PgPool,
+) -> sqlx::Result<(Vec<Producer>, Vec<ProductCounts<i32>>)> {
     #[derive(FromRow)]
     struct Row {
         #[sqlx(flatten)]
@@ -766,27 +861,12 @@ pub async fn ordered_products(db: &PgPool) -> sqlx::Result<(Vec<Producer>, Vec<P
     )
     .fetch_all(db)
     .await?;
-    let mut products: Vec<ProductYears> = Vec::new();
-    for row in rows {
-        match products.iter_mut().find(|p| p.product.id == row.product.id) {
-            Some(known) => {
-                known.by_year.insert(row.year, row.quantity);
-            }
-            None => products.push(ProductYears {
-                by_year: HashMap::from([(row.year, row.quantity)]),
-                product: row.product,
-            }),
-        }
-    }
-    products.sort_by_key(|p| product_order(&p.product));
-    let ids: Vec<Uuid> = products.iter().map(|p| p.product.producer_id).collect();
-    let mut producers: Vec<Producer> =
-        sqlx::query_as("SELECT id, name, description FROM producers WHERE id = ANY($1)")
-            .bind(&ids)
-            .fetch_all(db)
-            .await?;
-    sort_producers(&mut producers);
-    Ok((producers, products))
+    by_product(
+        db,
+        rows.into_iter()
+            .map(|row| (row.product, row.year, row.quantity)),
+    )
+    .await
 }
 
 /// The admin's published texts: the welcome message, which also opens
@@ -1020,15 +1100,20 @@ fn email_list(emails: Vec<String>) -> Vec<String> {
 }
 
 /// The emails of the year's customers, who get to know when their order is
-/// delivered: of the orders that weren't cancelled (the year in UTC)
-pub async fn delivery_emails(db: &PgPool, year: i32) -> sqlx::Result<Vec<String>> {
+/// delivered: of the orders collected `at` that weren't cancelled (the year
+/// in UTC)
+pub async fn delivery_emails(db: &PgPool, year: i32, at: AtPoint) -> sqlx::Result<Vec<String>> {
+    let (anywhere, point) = at.binds();
     let emails = sqlx::query_scalar(
         "SELECT email FROM orders JOIN customers ON customers.id = orders.customer_id
          WHERE cancelled_at IS NULL
            AND ordered_at >= make_timestamptz($1, 1, 1, 0, 0, 0, 'UTC')
-           AND ordered_at < make_timestamptz($1 + 1, 1, 1, 0, 0, 0, 'UTC')",
+           AND ordered_at < make_timestamptz($1 + 1, 1, 1, 0, 0, 0, 'UTC')
+           AND ($2 OR pickup_point_id IS NOT DISTINCT FROM $3)",
     )
     .bind(year)
+    .bind(anywhere)
+    .bind(point)
     .fetch_all(db)
     .await?;
     Ok(email_list(emails))

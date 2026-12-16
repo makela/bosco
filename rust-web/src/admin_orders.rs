@@ -1,7 +1,8 @@
 //! The admin's orders, the IHP app's `Admin/Controller/Orders.hs`:
 //! - the list, `/admin/Orders` (`Admin/View/Orders/Index.hs`): a year's
 //!   orders that weren't cancelled, searched by the customer's name
-//!   or city, sorted, and less those already invoiced, paid or delivered if asked
+//!   or city, of one pickup point if chosen, sorted, and less those already
+//!   invoiced, paid or delivered if asked
 //! - an order's page, `/admin/ShowOrder` (`Admin/View/Orders/Show.hs`): its
 //!   invoice, where it's collected, the buttons for its next steps that the user's roles allow,
 //!   and when its invoice was emailed
@@ -14,7 +15,8 @@
 //!   without an email to the customer
 //! - all ordered products, `/admin/OrderedProducts`
 //!   (`Admin/View/Orders/OrderedProducts.hs`): how many of each product
-//!   were ordered each year
+//!   were ordered each year, and how many are collected at each pickup
+//!   point, for one year
 
 use std::sync::Arc;
 
@@ -26,7 +28,7 @@ use chrono::{DateTime, Utc};
 use maud::{Markup, html};
 
 use crate::admin::{self, Crumb};
-use crate::db::{self, EmailJob, ListedOrder, Step, Unhandled};
+use crate::db::{self, AtPoint, EmailJob, ListedOrder, Step, Unhandled};
 use crate::permission::Permission;
 use crate::session::{FLASH_ERROR, FLASH_SUCCESS};
 use crate::views::{
@@ -51,10 +53,12 @@ pub struct Filter {
     pub order_by: OrderBy,
     pub descending: bool,
     pub exclude: (bool, bool, bool),
+    pub at: AtPoint,
 }
 
 impl Filter {
-    /// None when the year isn't a whole number
+    /// None when the year isn't a whole number, or the pickup point neither
+    /// "none" nor an id
     pub fn parse(params: &[(String, String)]) -> Option<Self> {
         let get = |name: &str| {
             params
@@ -70,8 +74,14 @@ impl Filter {
             Some(text) if text.starts_with('+') => return None,
             Some(text) => Some(text.parse().ok()?),
         };
+        let at = match get("pickupPoint") {
+            None => AtPoint::Any,
+            Some("none") => AtPoint::NotChosen,
+            Some(id) => AtPoint::Point(uuid::Uuid::parse_str(id).ok()?),
+        };
         Some(Self {
             year,
+            at,
             q: get("q").unwrap_or_default().to_string(),
             order_by: match get("ordering") {
                 Some("price") => OrderBy::Price,
@@ -85,6 +95,14 @@ impl Filter {
                 flag("excludeDelivered"),
             ),
         })
+    }
+
+    /// Whether the pickup point asked for, if any, is one there is
+    pub fn knows_point(&self, points: &[db::PickupPoint]) -> bool {
+        match self.at {
+            AtPoint::Point(id) => points.iter().any(|point| point.id == id),
+            AtPoint::Any | AtPoint::NotChosen => true,
+        }
     }
 }
 
@@ -151,6 +169,27 @@ pub fn year_select(years: std::ops::RangeInclusive<i32>, shown: i32) -> Markup {
     }
 }
 
+/// The pickup points to choose from, also closed ones, the one shown
+/// selected; choosing one sends the form. Nothing without pickup points.
+pub fn point_select(points: &[db::PickupPoint], shown: AtPoint) -> Markup {
+    html! {
+        @if !points.is_empty() {
+            label {
+                "Pickup point "
+                select name="pickupPoint" onchange="this.form.submit()" {
+                    option value="" selected=[selected(shown == AtPoint::Any)] { "all" }
+                    @for point in points {
+                        option value=(point.id) selected=[selected(shown == AtPoint::Point(point.id))] {
+                            (point.name) @if !point.enabled { " (closed)" }
+                        }
+                    }
+                    option value="none" selected=[selected(shown == AtPoint::NotChosen)] { "not chosen" }
+                }
+            }
+        }
+    }
+}
+
 fn selected(on: bool) -> Option<&'static str> {
     on.then_some("selected")
 }
@@ -160,8 +199,18 @@ struct ListView<'a> {
     filter: &'a Filter,
     year: i32,
     years: std::ops::RangeInclusive<i32>,
+    /// Every pickup point: without any, the list doesn't mention them
+    points: &'a [db::PickupPoint],
     can_manage: bool,
     can_create: bool,
+}
+
+/// The name of an order's pickup point; nothing for an order without one
+fn point_name(points: &[db::PickupPoint], id: Option<uuid::Uuid>) -> &str {
+    points
+        .iter()
+        .find(|point| Some(point.id) == id)
+        .map_or("", |point| &point.name)
 }
 
 fn list_page(state: &AppState, view: &ListView) -> Markup {
@@ -183,6 +232,7 @@ fn list_page(state: &AppState, view: &ListView) -> Markup {
         (admin::breadcrumb(&crumbs))
         form method="GET" action="/admin/Orders" {
             (year_select(view.years.clone(), view.year))
+            (point_select(view.points, filter.at))
             label {
                 "Sort by "
                 select name="ordering" onchange="this.form.submit()" {
@@ -215,7 +265,9 @@ fn list_page(state: &AppState, view: &ListView) -> Markup {
                 table.table {
                     thead {
                         tr {
-                            th { "Ordered" } th { "Customer" } th { "City" } th { "Invoiced" }
+                            th { "Ordered" } th { "Customer" } th { "City" }
+                            @if !view.points.is_empty() { th { "Pickup point" } }
+                            th { "Invoiced" }
                             th { "Price" } th { "Paid" } th { "Delivered" }
                         }
                     }
@@ -225,6 +277,9 @@ fn list_page(state: &AppState, view: &ListView) -> Markup {
                                 td { a href={ "/admin/ShowOrder?orderId=" (order.id) } { (date_time(order.ordered_at)) } }
                                 td { (db::words(&[&order.first_name, &order.last_name])) }
                                 td { (order.city) }
+                                @if !view.points.is_empty() {
+                                    td { (point_name(view.points, order.pickup_point_id)) }
+                                }
                                 td { @if let Some(at) = order.invoiced_at { (date_time(at)) } }
                                 td { (money(state.site.locale, order.price)) }
                                 td {
@@ -267,7 +322,12 @@ pub async fn orders(
         paid: filter.exclude.1,
         delivered: filter.exclude.2,
     };
-    let orders = arrange(db::orders_of_year(&state.db, year, exclude).await?, &filter);
+    let points = db::pickup_points(&state.db).await?;
+    if !filter.knows_point(&points) {
+        return Ok(bad_request());
+    }
+    let orders = db::orders_of_year(&state.db, year, exclude, filter.at).await?;
+    let orders = arrange(orders, &filter);
     let content = list_page(
         &state,
         &ListView {
@@ -275,6 +335,7 @@ pub async fn orders(
             filter: &filter,
             year,
             years,
+            points: &points,
             can_manage: user.roles.can(Permission::ManageOrders),
             can_create: user.roles.can(Permission::CreateOrders),
         },
@@ -714,35 +775,30 @@ pub async fn create_order(
     ))
 }
 
-/// How many of each product were ordered each year, newest first, under
-/// their producers
-fn ordered_products_page(
-    years: &[i32],
+/// A table of products under their producers, with a column for each of
+/// `headings`, and in them a product's `counts`
+fn products_table<K>(
     producers: &[db::Producer],
-    products: &[db::ProductYears],
+    products: &[db::ProductCounts<K>],
+    headings: &[String],
+    counts: impl Fn(&db::ProductCounts<K>) -> Vec<i64>,
 ) -> Markup {
     html! {
-        (admin::breadcrumb(&[
-            Crumb::link("Home", admin::WELCOME),
-            Crumb::text("All ordered products"),
-        ]))
         div.table-responsive {
             table.whitespace-nowrap {
                 thead {
                     tr {
                         th {}
-                        @for year in years { th { (year) } }
+                        @for heading in headings { th { (heading) } }
                     }
                 }
                 tbody {
                     @for producer in producers {
-                        tr { th colspan=(years.len() + 1) { (producer.name) } }
+                        tr { th colspan=(headings.len() + 1) { (producer.name) } }
                         @for ordered in products.iter().filter(|p| p.product.producer_id == producer.id) {
                             tr {
                                 td { (ordered.product.name) " (" (ordered.product.package) ")" }
-                                @for year in years {
-                                    td { (ordered.by_year.get(year).copied().unwrap_or(0)) }
-                                }
+                                @for count in counts(ordered) { td { (count) } }
                             }
                         }
                     }
@@ -752,10 +808,39 @@ fn ordered_products_page(
     }
 }
 
+/// How many of each product are collected at each pickup point: a column
+/// for each point with orders that year, for those without one if there
+/// are any, and their total
+fn products_by_point_table(
+    points: &[db::PickupPoint],
+    producers: &[db::Producer],
+    products: &[db::ProductCounts<Option<uuid::Uuid>>],
+) -> Markup {
+    let columns: Vec<(Option<uuid::Uuid>, &str)> = points
+        .iter()
+        .map(|point| (Some(point.id), point.name.as_str()))
+        .chain([(None, "Not chosen")])
+        .filter(|(id, _)| products.iter().any(|p| p.counts.contains_key(id)))
+        .collect();
+    let mut headings: Vec<String> = columns.iter().map(|(_, name)| name.to_string()).collect();
+    headings.push("Total".to_string());
+    products_table(producers, products, &headings, |product| {
+        let mut counts: Vec<i64> = columns
+            .iter()
+            .map(|(id, _)| product.counts.get(id).copied().unwrap_or(0))
+            .collect();
+        counts.push(counts.iter().sum());
+        counts
+    })
+}
+
+/// How many of each product were ordered: with pickup points, for each of
+/// them in the year chosen, and then each year's, newest first
 pub async fn ordered_products(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     uri: Uri,
+    Query(params): Query<Vec<(String, String)>>,
 ) -> Result<Response> {
     let (_, session) =
         match admin::require_permission(&state, &headers, &uri, Permission::SeeOrderedProducts)
@@ -764,9 +849,38 @@ pub async fn ordered_products(
             Ok(found) => found,
             Err(response) => return Ok(response),
         };
-    let years: Vec<i32> = db::order_years(&state.db).await?.rev().collect();
+    let Some(filter) = Filter::parse(&params) else {
+        return Ok(bad_request());
+    };
+    let years = db::order_years(&state.db).await?;
+    let year = filter.year.unwrap_or(*years.end());
+    let points = db::pickup_points(&state.db).await?;
     let (producers, products) = db::ordered_products(&state.db).await?;
-    let content = ordered_products_page(&years, &producers, &products);
+    let newest_first: Vec<i32> = years.clone().rev().collect();
+    let headings: Vec<String> = newest_first.iter().map(i32::to_string).collect();
+    let content = html! {
+        (admin::breadcrumb(&[
+            Crumb::link("Home", admin::WELCOME),
+            Crumb::text("All ordered products"),
+        ]))
+        @if !points.is_empty() {
+            @let (producers, products) = db::products_by_point(&state.db, year).await?;
+            h2 { "By pickup point" }
+            form method="GET" action="/admin/OrderedProducts" { (year_select(years, year)) }
+            @if products.is_empty() {
+                p { "No orders." }
+            } @else {
+                (products_by_point_table(&points, &producers, &products))
+            }
+            h2 { "By year" }
+        }
+        (products_table(&producers, &products, &headings, |product| {
+            newest_first
+                .iter()
+                .map(|year| product.counts.get(year).copied().unwrap_or(0))
+                .collect()
+        }))
+    };
     Ok(admin::page(&state, session, &content))
 }
 
@@ -797,6 +911,7 @@ mod tests {
                 order_by: OrderBy::Name,
                 descending: false,
                 exclude: (false, false, false),
+                at: AtPoint::Any,
             }
         );
         let filter = Filter::parse(&params(
@@ -815,7 +930,14 @@ mod tests {
                 .order_by,
             OrderBy::Name
         );
-        for bad in ["year=abc", "year=+2025", "year=2025.0"] {
+        let at = |query: &str| Filter::parse(&params(query)).unwrap().at;
+        assert_eq!(at("pickupPoint="), AtPoint::Any);
+        assert_eq!(at("pickupPoint=none"), AtPoint::NotChosen);
+        assert_eq!(
+            at(&format!("pickupPoint={}", Uuid::nil())),
+            AtPoint::Point(Uuid::nil())
+        );
+        for bad in ["year=abc", "year=+2025", "year=2025.0", "pickupPoint=turku"] {
             assert_eq!(Filter::parse(&params(bad)), None, "{bad}");
         }
     }
@@ -832,6 +954,7 @@ mod tests {
             reverse_name: db::words(&[last, first]).to_lowercase(),
             billing_name: billing.into(),
             city: String::new(),
+            pickup_point_id: None,
             price,
         }
     }
