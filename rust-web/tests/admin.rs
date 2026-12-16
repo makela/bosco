@@ -794,6 +794,15 @@ async fn lists_a_years_orders(db: PgPool) -> TestResult {
         customers(&page("/admin/Orders?q=%20BERTTA").await?),
         ["Bertta Aalto"]
     );
+    // By the city too, which the list shows
+    assert!(list.contains("<td>Cecilia Aalto</td><td>Helsinki</td>"));
+    sqlx::query("UPDATE customers SET city = 'Turku' WHERE first_name = 'Cecilia'")
+        .execute(&db)
+        .await?;
+    assert_eq!(
+        customers(&page("/admin/Orders?q=turku").await?),
+        ["Cecilia Aalto"]
+    );
     let none = page("/admin/Orders?year=1999").await?;
     assert!(none.contains("<p>0 orders</p>") && !none.contains("<table"));
     let response = send(&app, Method::GET, "/admin/Orders?year=abc", &session, &[]).await?;

@@ -474,7 +474,7 @@ pub async fn admin_user(db: &PgPool, id: Uuid, session: Uuid) -> sqlx::Result<Op
     }))
 }
 
-/// An order in the admin's list, with its customer's names and its price
+/// An order in the admin's list, with its customer's names, city and price
 #[derive(Debug, Clone, FromRow)]
 pub struct ListedOrder {
     pub id: Uuid,
@@ -486,6 +486,7 @@ pub struct ListedOrder {
     pub last_name: String,
     pub reverse_name: String,
     pub billing_name: String,
+    pub city: String,
     /// The sum of its lines, in cents
     pub price: i64,
 }
@@ -507,7 +508,7 @@ pub async fn orders_of_year(
 ) -> sqlx::Result<Vec<ListedOrder>> {
     sqlx::query_as(
         "SELECT orders.id, ordered_at, invoiced_at, paid_at, delivered_at,
-                first_name, last_name, reverse_name, billing_name,
+                first_name, last_name, reverse_name, billing_name, city,
                 COALESCE((SELECT SUM(unit_price::int8 * quantity) FROM ordered_products
                           WHERE order_id = orders.id), 0)::int8 AS price
          FROM orders JOIN customers ON customers.id = orders.customer_id

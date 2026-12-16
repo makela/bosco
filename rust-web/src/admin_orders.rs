@@ -1,7 +1,7 @@
 //! The admin's orders, the IHP app's `Admin/Controller/Orders.hs`:
 //! - the list, `/admin/Orders` (`Admin/View/Orders/Index.hs`): a year's
-//!   orders that weren't cancelled, searched by the customer's name,
-//!   sorted, and less those already invoiced, paid or delivered if asked
+//!   orders that weren't cancelled, searched by the customer's name
+//!   or city, sorted, and less those already invoiced, paid or delivered if asked
 //! - an order's page, `/admin/ShowOrder` (`Admin/View/Orders/Show.hs`): its
 //!   invoice, the buttons for its next steps that the user's roles allow,
 //!   and when its invoice was emailed
@@ -103,6 +103,7 @@ pub fn arrange(orders: Vec<ListedOrder>, filter: &Filter) -> Vec<ListedOrder> {
                 db::words(&[&order.first_name, &order.last_name]),
                 order.reverse_name.clone(),
                 order.billing_name.clone(),
+                order.city.clone(),
             ]
             .iter()
             .any(|text| matches(&filter.q, text))
@@ -200,7 +201,7 @@ fn list_page(state: &AppState, view: &ListView) -> Markup {
             (checkbox("excludePaid", paid, "Exclude paid orders"))
             br;
             (checkbox("excludeDelivered", delivered, "Exclude delivered orders"))
-            input type="search" placeholder="Search" name="q" value=(filter.q);
+            input type="search" placeholder="Name or city" aria-label="Search by name or city" name="q" value=(filter.q);
         }
         p {
             (view.orders.len())
@@ -211,7 +212,7 @@ fn list_page(state: &AppState, view: &ListView) -> Markup {
                 table.table {
                     thead {
                         tr {
-                            th { "Ordered" } th { "Customer" } th { "Invoiced" }
+                            th { "Ordered" } th { "Customer" } th { "City" } th { "Invoiced" }
                             th { "Price" } th { "Paid" } th { "Delivered" }
                         }
                     }
@@ -220,6 +221,7 @@ fn list_page(state: &AppState, view: &ListView) -> Markup {
                             tr {
                                 td { a href={ "/admin/ShowOrder?orderId=" (order.id) } { (date_time(order.ordered_at)) } }
                                 td { (db::words(&[&order.first_name, &order.last_name])) }
+                                td { (order.city) }
                                 td { @if let Some(at) = order.invoiced_at { (date_time(at)) } }
                                 td { (money(state.site.locale, order.price)) }
                                 td {
@@ -750,6 +752,7 @@ mod tests {
             last_name: last.into(),
             reverse_name: db::words(&[last, first]).to_lowercase(),
             billing_name: billing.into(),
+            city: String::new(),
             price,
         }
     }
@@ -798,6 +801,15 @@ mod tests {
         assert_eq!(names(&arrange(all(), &filter("q=aalto eeva"))), ["Eeva"]);
         assert_eq!(names(&arrange(all(), &filter("q=eeva aalto"))), ["Eeva"]);
         assert_eq!(names(&arrange(all(), &filter("q=oliivi"))), ["Bertta"]);
+        // Or the city, also a part of it
+        let mut cities = all();
+        cities[0].city = "Hyvinkää".into();
+        cities[2].city = "Espoo".into();
+        assert_eq!(
+            names(&arrange(cities.clone(), &filter("q= HYVINKÄÄ"))),
+            ["Äijä"]
+        );
+        assert_eq!(names(&arrange(cities, &filter("q=espo"))), ["Eeva"]);
     }
 
     #[test]
