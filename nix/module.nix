@@ -1,13 +1,13 @@
 # NixOS module running copies of the site as hardened systemd services, one
 # set per instance. Each instance serves one language and has its own
 # database, products and orders. Import it in the server's configuration.nix
-# from a clone of this repository, and put a reverse proxy such as nginx in
-# front (see the README):
+# from a clone of this repository. With a domain, nginx serves the site there
+# with a Let's Encrypt certificate (see the README):
 #
 #   imports = [ /srv/bosco/nix/module.nix ];
 #   services.bosco.instances = {
 #     fi = {
-#       baseUrl = "https://tilaus.example.fi";
+#       domain = "tilaus.example.fi";
 #       locale = "fi";
 #       smtp = {
 #         host = "smtp.example.com";
@@ -16,26 +16,32 @@
 #       };
 #     };
 #     fr = {
-#       baseUrl = "https://commande.example.fr";
+#       domain = "commande.example.fr";
 #       port = 3301;
 #       locale = "fr";
 #       smtp = { ... };
 #     };
 #     staging = {
 #       flake = builtins.getFlake "git+file:///srv/bosco-staging";
-#       baseUrl = "https://staging.tilaus.example.fi";
+#       domain = "staging.tilaus.example.fi";
 #       port = 3302;
 #       bootstrapSchema = true;
 #       sendEmails = false;
 #     };
 #     demo = {
-#       baseUrl = "https://demo.tilaus.example.fi";
+#       domain = "demo.tilaus.example.fi";
 #       port = 3303;
 #       bootstrapSchema = true;
 #       demo = true;
 #       sendEmails = false;
 #     };
 #   };
+#
+# Let's Encrypt needs security.acme.acceptTerms and security.acme.defaults.email,
+# once per server. Anything else a host needs, such as a password or a redirect,
+# goes to its nginx virtual host as usual, next to what the module sets.
+# Without a domain, set baseUrl; the module then leaves nginx alone, for a
+# virtual host of your own with the instance's nginxLocations.
 #
 # Each instance <name> has these services, the programs of rust-web/, all
 # running as the system user that owns the instance's PostgreSQL database
@@ -62,6 +68,10 @@ let
   system = pkgs.stdenv.hostPlatform.system;
 
   instances = lib.filterAttrs (_: instance: instance.enable) config.services.bosco.instances;
+
+  hostName = lib.types.strMatching "[a-zA-Z0-9.-]+" // {
+    description = "host name without https:// or a path, such as tilaus.example.fi";
+  };
 
   instanceOptions =
     { name, config, ... }:
@@ -119,10 +129,20 @@ let
           '';
         };
 
+        domain = lib.mkOption {
+          type = lib.types.nullOr hostName;
+          default = null;
+          example = "tilaus.example.fi";
+          description = ''
+            Domain where nginx serves the site, with a Let's Encrypt certificate.
+            Leave null to configure the reverse proxy yourself.
+          '';
+        };
+
         baseUrl = lib.mkOption {
           type = lib.types.str;
           example = "https://tilaus.example.fi";
-          description = "Public address of the site, for links in pages and emails.";
+          description = "Public address of the site, for links in pages and emails. With a domain, https:// and it by default.";
         };
 
         locale = lib.mkOption {
@@ -327,6 +347,9 @@ let
         };
         migratePackage = removed;
         rtsFlags = removed;
+      };
+      config = lib.mkIf (config.domain != null) {
+        baseUrl = lib.mkDefault "https://${config.domain}";
       };
     };
 
@@ -581,6 +604,9 @@ let
       };
     };
 
+  # The instances nginx serves, each at its domain
+  hosted = lib.filterAttrs (_: instance: instance.domain != null) instances;
+
   # Values two instances must not share
   duplicates = values: lib.length values != lib.length (lib.unique values);
   addresses = lib.mapAttrsToList (_: listenAddress) instances;
@@ -632,7 +658,17 @@ in
         message = "services.bosco.instances.${name}.${option} is gone with the IHP app: ${removed.instead}.";
       }) (removedOptions instance)
       ) instances
-    );
+    )
+    # nginx refuses a repeated setting, but only when it starts: extraConfig is
+    # joined from all its definitions
+    ++ lib.mapAttrsToList (name: instance: {
+      assertion =
+        lib.length (
+          lib.splitString "client_max_body_size"
+            config.services.nginx.virtualHosts.${instance.domain}.locations."= /admin/CreatePicture".extraConfig
+        ) <= 2;
+      message = "services.bosco.instances.${name}: domain sets the locations of services.nginx.virtualHosts.\"${instance.domain}\" itself, remove your own locations from it.";
+    }) hosted;
 
     warnings = lib.concatLists (
       lib.mapAttrsToList (
@@ -661,6 +697,24 @@ in
         ensureDBOwnership = true;
       }) databases;
     };
+
+    # Defaults, so that a host can have e.g. a certificate of its own
+    services.nginx = lib.mkIf (hosted != { }) {
+      enable = true;
+      virtualHosts = lib.mkMerge (
+        lib.mapAttrsToList (_: instance: {
+          ${instance.domain} = {
+            enableACME = lib.mkDefault true;
+            forceSSL = lib.mkDefault true;
+            locations = instance.nginxLocations;
+          };
+        }) hosted
+      );
+    };
+    networking.firewall.allowedTCPPorts = lib.mkIf (hosted != { }) [
+      80
+      443
+    ];
 
     systemd.services = lib.mkMerge (lib.mapAttrsToList services instances);
     systemd.timers = lib.mkMerge (lib.mapAttrsToList timers instances);

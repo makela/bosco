@@ -9,11 +9,15 @@ let
   lib = pkgs.lib;
   system = pkgs.stdenv.hostPlatform.system;
 
-  evaluate =
-    instances:
+  evaluate = evaluateWith { };
+
+  # With more configuration for the server
+  evaluateWith =
+    extra: instances:
     (nixosSystem {
       modules = [
         ../module.nix
+        extra
         {
           nixpkgs.hostPlatform = system;
           boot.isContainer = true;
@@ -314,6 +318,66 @@ let
           ]
         ) instanceNames
       );
+    };
+
+    # A domain makes the virtual host and the site's address, and the host's
+    # own settings join it
+    testADomainIsServedByNginx =
+      let
+        hosted = evaluateWith {
+          services.nginx.virtualHosts."tilaus.example.fi".basicAuthFile = "/htpasswd";
+        } (quiet { fi.domain = "tilaus.example.fi"; });
+        host = hosted.services.nginx.virtualHosts."tilaus.example.fi";
+      in
+      {
+        expr = {
+          inherit (host) enableACME forceSSL basicAuthFile;
+          proxyPass = host.locations."/".proxyPass;
+          inherit (hosted.services.bosco.instances.fi) baseUrl;
+          ports = hosted.networking.firewall.allowedTCPPorts;
+          failed = failedAssertions hosted;
+        };
+        expected = {
+          enableACME = true;
+          forceSSL = true;
+          basicAuthFile = "/htpasswd";
+          proxyPass = "http://127.0.0.1:3300";
+          baseUrl = "https://tilaus.example.fi";
+          ports = [
+            80
+            443
+          ];
+          failed = [ ];
+        };
+      };
+
+    testWithoutADomainNginxIsLeftAlone = {
+      expr = {
+        nginx = server.services.nginx.enable;
+        ports = server.networking.firewall.allowedTCPPorts;
+      };
+      expected = {
+        nginx = false;
+        ports = [ ];
+      };
+    };
+
+    # nginx wouldn't start with two upload limits in the location
+    testADomainRefusesTheLocationsTwice = {
+      expr = anyMessage "remove your own locations" (
+        failedAssertions (
+          evaluateWith
+            (
+              { config, ... }:
+              {
+                services.nginx.virtualHosts."tilaus.example.fi".locations =
+                  config.services.bosco.instances.fi.nginxLocations;
+              }
+            )
+            (quiet { fi.domain = "tilaus.example.fi"; })
+        )
+      );
+      expected = true;
     };
 
     # The migrations and the nightly jobs too

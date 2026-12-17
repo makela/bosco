@@ -65,8 +65,13 @@ repository is public. New files must be `git add`ed before the flake can see the
 services, one set per instance: the web server, the worker that sends the
 order emails, and the migrations, which run before the other two start. Each
 instance has its own PostgreSQL database, owned by a system user of the same
-name, so it needs no password. Put nginx with TLS in front. The options are
-described in the module.
+name, so it needs no password. With a `domain`,
+nginx serves the instance there with a Let's Encrypt certificate. The options
+are described in the module.
+
+Without a domain the module leaves nginx alone: set `baseUrl`, and put a reverse
+proxy with TLS in front. `nginxLocations` has the instance's locations for an
+nginx virtual host of your own.
 
 The server builds the site from a clone in `/srv`, like tccry.fi. The clone's
 committed and staged files are used.
@@ -82,7 +87,7 @@ The addresses below are examples; use the real ones.
 
   services.bosco.instances = {
     fi = {
-      baseUrl = "https://tilaus.example.fi";
+      domain = "tilaus.example.fi";
       locale = "fi";
       # The last migration the database had before this deployment, see
       # "First deploy" below
@@ -94,7 +99,7 @@ The addresses below are examples; use the real ones.
       };
     };
     fr = {
-      baseUrl = "https://commande.example.fr";
+      domain = "commande.example.fr";
       port = 3301;
       locale = "fr";
       # A new instance: its empty database gets the schema and the fixtures
@@ -107,14 +112,14 @@ The addresses below are examples; use the real ones.
     };
     staging = {
       flake = builtins.getFlake "git+file:///srv/bosco-staging";
-      baseUrl = "https://staging.tilaus.example.fi";
+      domain = "staging.tilaus.example.fi";
       port = 3302;
       bootstrapSchema = true;
       sendEmails = false;
     };
     # A public demo in English
     demo = {
-      baseUrl = "https://demo.tilaus.example.fi";
+      domain = "demo.tilaus.example.fi";
       port = 3303;
       locale = "en";
       bootstrapSchema = true;
@@ -127,32 +132,15 @@ The addresses below are examples; use the real ones.
     enable = true;
     recommendedProxySettings = true;
     recommendedTlsSettings = true;
-    virtualHosts."tilaus.example.fi" = {
-      enableACME = true;
-      forceSSL = true;
-      locations = config.services.bosco.instances.fi.nginxLocations;
-    };
-    virtualHosts."commande.example.fr" = {
-      enableACME = true;
-      forceSSL = true;
-      locations = config.services.bosco.instances.fr.nginxLocations;
-    };
+    # The module makes a virtual host of each domain; what else one needs
+    # is added here
     virtualHosts."staging.tilaus.example.fi" = {
-      enableACME = true;
-      forceSSL = true;
       basicAuthFile = "/var/lib/secrets/bosco/staging.htpasswd";
-      locations = config.services.bosco.instances.staging.nginxLocations;
       extraConfig = "add_header X-Robots-Tag noindex;";
-    };
-    virtualHosts."demo.tilaus.example.fi" = {
-      enableACME = true;
-      forceSSL = true;
-      locations = config.services.bosco.instances.demo.nginxLocations;
     };
   };
   security.acme.acceptTerms = true;
   security.acme.defaults.email = "...";
-  networking.firewall.allowedTCPPorts = [ 80 443 ];
 
   nix.gc.automatic = true;
 
@@ -281,8 +269,8 @@ picture.
   where it was taken (`rust-web/src/pictures.rs`).
 - They are in the database (`pictures`), so its backup has them. One that no
   text has used for a day is deleted.
-- nginx takes 10 MB by default on NixOS; an instance's `nginxLocations`, as
-  in the configuration above, let a photo be 20 MB.
+- nginx takes 10 MB by default on NixOS; the module (`domain`, or the
+  instance's `nginxLocations`) lets a photo be 20 MB.
 - A demo takes no pictures.
 
 ### Customers' data
