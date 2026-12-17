@@ -156,6 +156,19 @@ let
           '';
         };
 
+        memoryMax = lib.mkOption {
+          type = lib.types.strMatching "[1-9][0-9]*[KMGT]|infinity";
+          default = "1G";
+          example = "infinity";
+          description = ''
+            The most memory each service of the instance may use (MemoryMax).
+            One that needs more is killed and started again, so a fault in it can't take
+            the memory of the server's other services. The site uses some tens of
+            megabytes, but scaling down an uploaded photo of 48 megapixels takes some
+            300 MB for a moment. infinity is no limit.
+          '';
+        };
+
         minimumRevision = lib.mkOption {
           type = lib.types.ints.unsigned;
           default = 0;
@@ -411,6 +424,7 @@ let
       serviceConfig = hardening // {
         User = instance.database;
         Group = instance.database;
+        MemoryMax = instance.memoryMax;
         StateDirectory = "bosco-${name}";
         StateDirectoryMode = "0700";
         WorkingDirectory = state;

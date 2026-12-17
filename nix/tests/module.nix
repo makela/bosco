@@ -316,6 +316,16 @@ let
       );
     };
 
+    # The migrations and the nightly jobs too
+    testServicesHaveAMemoryLimit = {
+      expr = lib.unique (
+        lib.mapAttrsToList (_: service: service.serviceConfig.MemoryMax) (
+          lib.filterAttrs (name: _: lib.hasPrefix "bosco-fi" name) services
+        )
+      );
+      expected = [ "1G" ];
+    };
+
     testServicesAreHardened = {
       expr = lib.mapAttrs (
         _: service:
