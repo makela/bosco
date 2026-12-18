@@ -32,9 +32,10 @@ use crate::{AppState, Params, Result, password};
 pub const NEW_SESSION: &str = "/admin/NewSession";
 /// The admin's start page, where a demo login goes
 pub const WELCOME: &str = "/admin/Welcome";
-/// IHP's `afterLoginRedirectPath`: where a login goes when it wasn't sent
-/// to the login page from an admin page
-const AFTER_LOGIN: &str = "/";
+/// Where a login goes when it wasn't sent to the login page from an admin
+/// page, e.g. after logging out: the admin's start page, not the shop's
+/// front page as the IHP app's `afterLoginRedirectPath`
+const AFTER_LOGIN: &str = WELCOME;
 
 /// A demo's logins, one per role, that anyone can use from its login page
 /// (the IHP app's `Application/Demo.hs`)

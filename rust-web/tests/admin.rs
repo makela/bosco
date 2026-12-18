@@ -241,8 +241,8 @@ async fn logs_in_whatever_the_emails_case(db: PgPool) -> TestResult {
     let app = site(db.clone(), false);
     let response = login(&app, &Session::default(), "admin@EXAMPLE.com", "salasana").await?;
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
-    // IHP's afterLoginRedirectPath, when no admin page sent here
-    assert_eq!(location(&response), "/");
+    // The admin's start page, when no admin page sent here
+    assert_eq!(location(&response), "/admin/Welcome");
     let session = session_after(&response, &Session::default());
     assert_eq!(session.user_id(), Some(user));
     assert_eq!(
