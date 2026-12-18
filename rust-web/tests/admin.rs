@@ -2855,6 +2855,13 @@ async fn a_customer_who_asks_is_erased(db: PgPool) -> TestResult {
     // The same person, written otherwise, on the newsletter form
     let signed_up = customer_ordering(&db, "Eeva", " EEVA@example.com", "subscribed", None).await?;
     let other = customer_ordering(&db, "Ilkka", "ilkka@example.com", "subscribed", None).await?;
+    // And a sign-up waiting for its confirmation
+    sqlx::query(
+        "INSERT INTO newsletter_signups (first_name, last_name, email)
+         VALUES ('Eeva', '', 'Eeva@Example.com'), ('Ilkka', '', 'ilkka@example.com')",
+    )
+    .execute(&db)
+    .await?;
     let app = site(db.clone(), false);
     let boss = user_with(&db, "boss@example.com", (true, false, false)).await?;
 
@@ -2878,6 +2885,10 @@ async fn a_customer_who_asks_is_erased(db: PgPool) -> TestResult {
         Some("Customer erased")
     );
     assert_eq!(details(&db, signed_up).await?, None);
+    let waiting: Vec<String> = sqlx::query_scalar("SELECT email FROM newsletter_signups")
+        .fetch_all(&db)
+        .await?;
+    assert_eq!(waiting, ["ilkka@example.com"]);
     // The invoice's names and address stay for the accounts
     let left = details(&db, ordered).await?.unwrap();
     assert_eq!(

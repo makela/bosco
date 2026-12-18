@@ -1,10 +1,13 @@
-//! Sends the order emails, as the IHP app's RunJobs does, see
-//! `bosco_web::worker`. Its settings, from the environment:
+//! Sends the order emails, as the IHP app's RunJobs does, and the
+//! newsletter sign-ups' confirmations, see `bosco_web::worker`. Its
+//! settings, from the environment:
 //!
 //! - `DATABASE_URL`: the IHP app's database, as for `bosco-web`
 //! - `APP_LOCALE`: fi, en or fr, the emails' language
 //! - `SEND_EMAILS`: 0 to only log the emails; 1 by default
 //! - `APP_DEMO`: 1 for a public demo, which mustn't send emails
+//! - `IHP_BASEURL`: the site's address, for the links in the newsletter
+//!   confirmations; `http://localhost:8003` (`just dev`) by default
 //! - `SMTP_HOST`: the SMTP server; without it, the local `sendmail`
 //! - `SMTP_PORT` (587 by default), `SMTP_ENCRYPTION` (starttls, tls or
 //!   none; starttls by default), `SMTP_USER` and `SMTP_PASSWORD_FILE`
@@ -84,6 +87,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut worker = Worker::new(db, locale, mailer);
     worker.addresses = addresses;
+    let site_url = setting("IHP_BASEURL", "");
+    if !site_url.is_empty() {
+        worker.site_url = site_url;
+    }
     worker.run(shutdown).await?;
     Ok(())
 }

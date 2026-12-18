@@ -113,17 +113,23 @@ pub enum Flash {
     OrderingNotOpen,
     OrderingClosed,
     Unsubscribed,
+    NewsletterCheckEmail,
+    NewsletterConfirmed,
+    NewsletterLinkExpired,
 }
 
 const FLASH_COOKIE: &str = "flash";
 
 impl Flash {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 8] = [
         Self::OrderSent,
         Self::DetailsSaved,
         Self::OrderingNotOpen,
         Self::OrderingClosed,
         Self::Unsubscribed,
+        Self::NewsletterCheckEmail,
+        Self::NewsletterConfirmed,
+        Self::NewsletterLinkExpired,
     ];
 
     fn key(self) -> &'static str {
@@ -133,6 +139,9 @@ impl Flash {
             Self::OrderingNotOpen => "ordering-not-open",
             Self::OrderingClosed => "ordering-closed",
             Self::Unsubscribed => "unsubscribed",
+            Self::NewsletterCheckEmail => "newsletter-check-email",
+            Self::NewsletterConfirmed => "newsletter-confirmed",
+            Self::NewsletterLinkExpired => "newsletter-link-expired",
         }
     }
 
@@ -143,11 +152,17 @@ impl Flash {
             Self::OrderingNotOpen => Text::OrderingNotOpen,
             Self::OrderingClosed => Text::OrderingClosed,
             Self::Unsubscribed => Text::Unsubscribed,
+            Self::NewsletterCheckEmail => Text::NewsletterCheckEmail,
+            Self::NewsletterConfirmed => Text::NewsletterConfirmed,
+            Self::NewsletterLinkExpired => Text::NewsletterLinkExpired,
         }
     }
 
     pub fn is_error(self) -> bool {
-        matches!(self, Self::OrderingNotOpen | Self::OrderingClosed)
+        matches!(
+            self,
+            Self::OrderingNotOpen | Self::OrderingClosed | Self::NewsletterLinkExpired
+        )
     }
 
     fn from_headers(headers: &HeaderMap) -> Option<Self> {
@@ -533,8 +548,52 @@ async fn create_email(
             &content,
         ));
     }
-    db::create_subscriber(&state.db, &form.customer).await?;
-    Ok(redirect_with(Flash::DetailsSaved, "/"))
+    // Double opt-in: the address is on the newsletter once its owner
+    // confirms with the emailed link. A demo sends no emails.
+    if state.site.demo {
+        db::create_subscriber(&state.db, &form.customer).await?;
+        return Ok(redirect_with(Flash::DetailsSaved, "/"));
+    }
+    db::create_signup(&state.db, &form.customer).await?;
+    Ok(redirect_with(Flash::NewsletterCheckEmail, "/"))
+}
+
+/// The page the confirmation email's link opens: confirming takes a press
+/// of its button, as mail services open the links in emails to check them
+async fn confirm_newsletter_page(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(query): Query<Params>,
+) -> Response {
+    let site = public_site(&state).await;
+    let id = query.get("id").cloned().unwrap_or_default();
+    let content = views::confirm_newsletter_form(&site, &id);
+    page(
+        &site,
+        &headers,
+        StatusCode::OK,
+        Some(Text::NewsletterConfirm),
+        &content,
+    )
+}
+
+async fn confirm_newsletter(
+    State(state): State<Arc<AppState>>,
+    Form(params): Form<Params>,
+) -> Result<Response> {
+    let id = params
+        .get("id")
+        .and_then(|id| Uuid::parse_str(id.trim()).ok());
+    let confirmed = match id {
+        Some(id) => db::confirm_signup(&state.db, id).await?.is_some(),
+        None => false,
+    };
+    Ok(if confirmed {
+        tracing::info!("A newsletter sign-up confirmed");
+        redirect_with(Flash::NewsletterConfirmed, "/")
+    } else {
+        redirect_with(Flash::NewsletterLinkExpired, "/")
+    })
 }
 
 /// The newest privacy notice the admin published, or the default text
@@ -703,6 +762,10 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route("/NewEmail", get(new_email))
         .route("/CreateEmail", post(create_email))
         .route("/Unsubscribe", get(new_unsubscribe).post(unsubscribe))
+        .route(
+            "/ConfirmNewsletter",
+            get(confirm_newsletter_page).post(confirm_newsletter),
+        )
         .route("/PrivacyNotice", get(privacy_notice))
         .route("/pictures/{file}", get(pictures::show))
         .route(admin_texts::CREATE_PICTURE, post(pictures::create))

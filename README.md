@@ -288,12 +288,22 @@ the customer rows whose newest order (or, without orders, whose making) is
 older than that (`db::anonymize_due` in `rust-web/src/db.rs`): the phone,
 address and invoice name always, the name too unless they still get the
 newsletter, and the email too unless it's on the newsletter or the record
-that it left it. Their orders' email jobs lose their errors. The orders and
-their amounts stay. Run it by hand with:
+that it left it. Those who left the newsletter without ever ordering keep
+only the email at once (unsubscribing does it; the run catches earlier
+ones). Their orders' email jobs lose their errors. The orders and their
+amounts stay. Run it by hand with:
 
 ```sh
 systemctl start bosco-fi-anonymize
 ```
+
+The newsletter form asks for a confirmation (double opt-in): a sign-up
+waits in `newsletter_signups` until its owner opens the link the worker
+emails them (to `baseUrl`/ConfirmNewsletter) and presses its button; then
+the customer is on the newsletter. Unconfirmed sign-ups are deleted after a
+week. A demo, which sends no emails, subscribes at once. The order form's
+newsletter box needs no confirmation: the address is the customer's own,
+for news of products like those they bought.
 
 For someone who asks what we have of them, a customer's page has
 *Everything we have of them*: every saved copy of the details with their

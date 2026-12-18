@@ -28,7 +28,7 @@ Tietosuoja-asiat: [tilan sähköpostiosoite]
 
 **Tilaukset.** Nimi, laskun nimi, sähköposti, puhelinnumero, osoite, mitä tilaat ja milloin, mistä noudat sen, sekä onko tilaus maksettu ja toimitettu. Tarvitsemme näitä tilauksen toimittamiseen, laskuttamiseen ja toimituksesta kertomiseen (sopimuksen täyttäminen, EU:n yleisen tietosuoja-asetuksen 6 artiklan 1 kohdan b alakohta) sekä lain vaatimaan kirjanpitoon (6 artiklan 1 kohdan c alakohta). Ilman niitä emme voi ottaa tilausta vastaan.
 
-**Uutiskirje.** Nimi ja sähköposti. Jos tilaat uutiskirjeen sen lomakkeella, perusteena on suostumuksesi (6 artiklan 1 kohdan a alakohta). Jos jätät tilauslomakkeen uutiskirjeruudun rastitetuksi, lähetämme sinulle uutisia omista tuotteistamme, jotka ovat samankaltaisia kuin tilaamasi (Italian tietosuojalain 130 §:n 4 momentti ja oikeutettu etu, 6 artiklan 1 kohdan f alakohta). Voit poistaa rastin tilatessasi ja perua uutiskirjeen milloin tahansa.
+**Uutiskirje.** Nimi ja sähköposti. Jos tilaat uutiskirjeen sen lomakkeella, perusteena on suostumuksesi (6 artiklan 1 kohdan a alakohta): lähetämme ensin sähköpostin, jonka linkillä vahvistat tilauksen, eikä osoitetta lisätä ilman vahvistusta. Jos jätät tilauslomakkeen uutiskirjeruudun rastitetuksi, lähetämme sinulle uutisia omista tuotteistamme, jotka ovat samankaltaisia kuin tilaamasi (Italian tietosuojalain 130 §:n 4 momentti ja oikeutettu etu, 6 artiklan 1 kohdan f alakohta). Voit poistaa rastin tilatessasi ja perua uutiskirjeen milloin tahansa.
 
 **Sivuston käyttö.** Palvelin pitää teknistä lokia (IP-osoite, avatut sivut) tietoturvan ja vikojen korjaamisen vuoksi (oikeutettu etu); lokit säilytetään enintään 30 päivää. Sivusto ei käytä seuranta- eikä analytiikkaevästeitä. Lomakkeen lähettämisen jälkeen yksi tekninen eväste näyttää ilmoituksen kerran.
 
@@ -45,6 +45,7 @@ Emme myy tietojasi emmekä anna niitä muiden markkinointiin.
 - Tilaukset ja laskut: 10 vuotta tilausvuoden lopusta, kuten Italian kirjanpitolaki vaatii (siviililain 2220 §). Sen jälkeen nimi ja yhteystiedot poistetaan.
 - Uutiskirje: kunnes perut sen. Perumisen jälkeen säilytämme merkinnän perumisesta, jottei uutiskirjettä lähetetä sinulle uudestaan.
 - Palvelimen varmuuskopiot, joilla sivusto palautetaan vikatilanteessa: enintään 3 kuukautta, joten poistetut tiedot häviävät niistäkin viimeistään silloin.
+- Vahvistamaton uutiskirjeen tilaus: viikon, sitten se poistetaan.
 
 ## Oikeutesi
 
@@ -67,7 +68,7 @@ Privacy contact: [the farm's email address]
 
 **Orders.** Your name, the name on the invoice, email, phone, address, what you order and when, where you collect it, and whether it's paid and delivered. We need these to deliver your order, invoice it and tell you about its delivery (performing the contract, Article 6(1)(b) of the GDPR), and for the accounts the law requires us to keep (Article 6(1)(c)). Without them we can't take your order.
 
-**Newsletter.** Your name and email. If you sign up on the newsletter form, on the basis of your consent (Article 6(1)(a)). If you order with the newsletter box ticked, we send you news about our own products similar to those you bought (Article 130(4) of the Italian Privacy Code, and legitimate interest, Article 6(1)(f)). You can untick the box when you order, and unsubscribe at any time.
+**Newsletter.** Your name and email. If you sign up on the newsletter form, on the basis of your consent (Article 6(1)(a)): we first send an email with a link to confirm it, and the address isn't added without the confirmation. If you order with the newsletter box ticked, we send you news about our own products similar to those you bought (Article 130(4) of the Italian Privacy Code, and legitimate interest, Article 6(1)(f)). You can untick the box when you order, and unsubscribe at any time.
 
 **Using the site.** The server keeps technical logs (IP address, pages opened) for security and to fix faults (legitimate interest), for at most 30 days. The site uses no tracking or analytics cookies. After you send a form, one technical cookie shows a notice once.
 
@@ -84,6 +85,7 @@ We never sell your details or give them to others for their marketing.
 - Orders and invoices: 10 years from the end of the year of the order, as Italian accounting law requires (Article 2220 of the Civil Code). After that, names and contact details are removed.
 - Newsletter: until you unsubscribe. After that we keep a note that you left, so that it isn't sent to you again.
 - Backups of the server, for recovering from a failure: up to 3 months, so deleted details are gone from them by then too.
+- A newsletter sign-up not confirmed: a week, then it is deleted.
 
 ## Your rights
 
@@ -106,7 +108,7 @@ Contact pour la protection des données : [adresse e-mail de l'exploitation]
 
 **Commandes.** Votre nom, le nom sur la facture, votre e-mail, votre téléphone, votre adresse, ce que vous commandez et quand, le point de retrait, et si la commande est payée et livrée. Nous en avons besoin pour livrer et facturer votre commande et vous informer de sa livraison (exécution du contrat, article 6, paragraphe 1, point b, du RGPD), et pour la comptabilité que la loi nous impose (article 6, paragraphe 1, point c). Sans elles, nous ne pouvons pas prendre votre commande.
 
-**Newsletter.** Votre nom et votre e-mail. Si vous vous inscrivez avec le formulaire de la newsletter, sur la base de votre consentement (article 6, paragraphe 1, point a). Si vous commandez en laissant cochée la case de la newsletter, nous vous envoyons des nouvelles de nos propres produits semblables à ceux que vous avez achetés (article 130, paragraphe 4, du Code italien de la protection des données, et intérêt légitime, article 6, paragraphe 1, point f). Vous pouvez décocher la case en commandant et vous désabonner à tout moment.
+**Newsletter.** Votre nom et votre e-mail. Si vous vous inscrivez avec le formulaire de la newsletter, sur la base de votre consentement (article 6, paragraphe 1, point a) : nous envoyons d'abord un e-mail avec un lien pour la confirmer, et l'adresse n'est pas ajoutée sans confirmation. Si vous commandez en laissant cochée la case de la newsletter, nous vous envoyons des nouvelles de nos propres produits semblables à ceux que vous avez achetés (article 130, paragraphe 4, du Code italien de la protection des données, et intérêt légitime, article 6, paragraphe 1, point f). Vous pouvez décocher la case en commandant et vous désabonner à tout moment.
 
 **Utilisation du site.** Le serveur conserve des journaux techniques (adresse IP, pages ouvertes) pour la sécurité et la correction des pannes (intérêt légitime), pendant 30 jours au plus. Le site n'utilise aucun cookie de suivi ni de mesure d'audience. Après l'envoi d'un formulaire, un cookie technique affiche une fois un message.
 
@@ -123,6 +125,7 @@ Nous ne vendons jamais vos données et ne les cédons à personne pour son marke
 - Commandes et factures : 10 ans à compter de la fin de l'année de la commande, comme l'exige la loi comptable italienne (article 2220 du Code civil). Ensuite, les noms et coordonnées sont supprimés.
 - Newsletter : jusqu'à votre désabonnement. Nous gardons ensuite une trace de votre départ, pour ne plus vous l'envoyer.
 - Sauvegardes du serveur, pour le rétablir après une panne : 3 mois au plus, de sorte que les données supprimées en disparaissent aussi.
+- Inscription à la newsletter non confirmée : une semaine, puis elle est supprimée.
 
 ## Vos droits
 

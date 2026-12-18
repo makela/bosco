@@ -26,7 +26,7 @@ use uuid::Uuid;
 
 use crate::db;
 use crate::l10n::Locale;
-use crate::mail::{Addresses, order_mail};
+use crate::mail::{Addresses, newsletter_confirmation, order_mail};
 
 /// Tries of a job before it's left failed, IHP's default
 pub const MAX_ATTEMPTS: i32 = 10;
@@ -117,6 +117,9 @@ pub struct Worker {
     pub addresses: Addresses,
     /// Marks the jobs this worker has taken (`locked_by`)
     pub id: Uuid,
+    /// The site's address, for the newsletter confirmation links
+    /// (`IHP_BASEURL`)
+    pub site_url: String,
 }
 
 /// What became of a job
@@ -137,6 +140,7 @@ impl Worker {
             mailer,
             addresses: Addresses::default(),
             id: Uuid::new_v4(),
+            site_url: "http://localhost:8003".to_string(),
         }
     }
 
@@ -251,14 +255,55 @@ impl Worker {
         Ok(())
     }
 
-    /// Does every job that is due
+    /// Emails the next newsletter sign-up's confirmation link, if one is
+    /// due; whether there was one
+    pub async fn confirm_next_signup(&self) -> sqlx::Result<bool> {
+        let Some(signup) = db::next_signup(&self.db).await? else {
+            return Ok(false);
+        };
+        let link = format!(
+            "{}/ConfirmNewsletter?id={}",
+            self.site_url.trim_end_matches('/'),
+            signup.id
+        );
+        let sent = if let Mailer::Off = self.mailer {
+            tracing::info!(signup = %signup.id, "Emails are off for this instance: not sending a sign-up's confirmation");
+            Ok(())
+        } else {
+            match newsletter_confirmation(&self.addresses, self.locale, &signup, &link) {
+                Ok(message) => self.mailer.send(message).await,
+                Err(error) => Err(error),
+            }
+        };
+        match &sent {
+            Ok(()) => tracing::info!(signup = %signup.id, "sent a newsletter confirmation"),
+            Err(error) => {
+                tracing::warn!(signup = %signup.id, "a newsletter confirmation failed: {error}");
+            }
+        }
+        db::signup_tried(&self.db, signup.id, sent.err().as_deref()).await?;
+        Ok(true)
+    }
+
+    /// Does every job that is due, and sends the sign-ups' confirmations
     async fn run_due(&self) {
         loop {
             match self.run_next().await {
                 Ok(Some(_)) => {}
-                Ok(None) => return,
+                Ok(None) => break,
                 Err(error) => {
                     tracing::error!("taking a job: {error}");
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    return;
+                }
+            }
+        }
+        loop {
+            match self.confirm_next_signup().await {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(error) => {
+                    tracing::error!("taking a sign-up: {error}");
                     tokio::time::sleep(Duration::from_secs(1)).await;
                     return;
                 }
@@ -294,6 +339,9 @@ impl Worker {
                 _ = stale.tick() => {
                     if let Err(error) = self.recover_stale().await {
                         tracing::error!("recovering stale jobs: {error}");
+                    }
+                    if let Err(error) = db::purge_signups(&self.db).await {
+                        tracing::error!("deleting expired sign-ups: {error}");
                     }
                 }
             }

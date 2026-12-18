@@ -95,6 +95,18 @@ CREATE TABLE payment_instructions (
     published_at TIMESTAMP WITH TIME ZONE DEFAULT NOW() NOT NULL,
     text TEXT NOT NULL
 );
+CREATE TABLE newsletter_signups (
+    id UUID DEFAULT uuid_generate_v4() PRIMARY KEY NOT NULL,
+    first_name TEXT NOT NULL,
+    last_name TEXT NOT NULL,
+    email TEXT NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW() NOT NULL,
+    sent_at TIMESTAMP WITH TIME ZONE DEFAULT NULL,
+    tried_at TIMESTAMP WITH TIME ZONE DEFAULT NULL,
+    attempts INT DEFAULT 0 NOT NULL,
+    last_error TEXT DEFAULT NULL
+);
+CREATE INDEX newsletter_signups_created_at_index ON newsletter_signups (created_at);
 CREATE TABLE privacy_notices (
     id UUID DEFAULT uuid_generate_v4() PRIMARY KEY NOT NULL,
     published_at TIMESTAMP WITH TIME ZONE DEFAULT NOW() NOT NULL,

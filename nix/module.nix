@@ -51,7 +51,8 @@
 #   other two start
 # - bosco-<name> is the site and its admin (bosco-web), on port; nginx sends
 #   everything to it (nginxLocations)
-# - bosco-<name>-worker sends the order emails (bosco-worker)
+# - bosco-<name>-worker sends the order emails and newsletter confirmations
+#   (bosco-worker)
 #
 # Each also has bosco-<name>-anonymize, started every night by its timer,
 # which clears the customers past the accounting period, as the privacy
@@ -569,6 +570,8 @@ let
           environment
           // {
             MAIL_FROM = instance.mail.from;
+            # The newsletter confirmations link to the site
+            IHP_BASEURL = instance.baseUrl;
           }
           // lib.optionalAttrs (instance.mail.replyTo != null) {
             MAIL_REPLY_TO = instance.mail.replyTo;

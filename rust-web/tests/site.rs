@@ -729,7 +729,7 @@ async fn serves_the_ihp_apps_static_files(db: PgPool) -> TestResult {
 // The newsletter
 
 #[sqlx::test(migrations = false)]
-async fn saves_a_newsletter_subscriber(db: PgPool) -> TestResult {
+async fn a_newsletter_sign_up_waits_for_its_confirmation(db: PgPool) -> TestResult {
     schema(&db).await?;
     let app = site(db.clone(), false);
     let form = body(get(&app, "/NewEmail").await?).await?;
@@ -749,7 +749,34 @@ async fn saves_a_newsletter_subscriber(db: PgPool) -> TestResult {
     .await?;
     assert_eq!(location(&response), "/");
     let front = body(get_with_cookie(&app, "/", &flash_cookie(&response)).await?).await?;
-    assert!(front.contains("Tiedot tallennettu"));
+    assert!(front.contains("Lähetimme sähköpostin"));
+    // Not on the newsletter before it's confirmed
+    assert_eq!(count(&db, "SELECT count(*) FROM customers").await?, 0);
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM newsletter_signups")
+        .fetch_one(&db)
+        .await?;
+    // Sent again at once: still one sign-up, one email
+    post(
+        &app,
+        "/CreateEmail",
+        &[("firstName", "Uutis"), ("email", "UUTISET@example.com")],
+    )
+    .await?;
+    assert_eq!(
+        count(&db, "SELECT count(*) FROM newsletter_signups").await?,
+        1
+    );
+
+    // The email's link opens a page with a button, which confirms
+    let page = body(get(&app, &format!("/ConfirmNewsletter?id={id}")).await?).await?;
+    assert!(
+        page.contains(&format!(r#"name="id" value="{id}""#)),
+        "{page}"
+    );
+    assert_eq!(count(&db, "SELECT count(*) FROM customers").await?, 0);
+    let id = id.to_string();
+    let response = post(&app, "/ConfirmNewsletter", &[("id", id.as_str())]).await?;
+    assert_eq!(flash_cookie(&response), "flash=newsletter-confirmed");
     let (first, reverse, phone): (String, String, String) = sqlx::query_as(
         "SELECT first_name, reverse_name, phone FROM customers WHERE email = 'uutiset@example.com'",
     )
@@ -760,6 +787,33 @@ async fn saves_a_newsletter_subscriber(db: PgPool) -> TestResult {
         ("Uutis", "tilaaja uutis", "")
     );
     assert_eq!(subscribed(&db, "uutiset@example.com").await?, [true]);
+    assert_eq!(
+        count(&db, "SELECT count(*) FROM newsletter_signups").await?,
+        0
+    );
+    // A link works once
+    let response = post(&app, "/ConfirmNewsletter", &[("id", id.as_str())]).await?;
+    assert_eq!(flash_cookie(&response), "flash=newsletter-link-expired");
+    let response = post(&app, "/ConfirmNewsletter", &[("id", "nonsense")]).await?;
+    assert_eq!(flash_cookie(&response), "flash=newsletter-link-expired");
+
+    // ...and for a week
+    sqlx::query(
+        "INSERT INTO newsletter_signups (first_name, last_name, email, created_at)
+         VALUES ('Vanha', '', 'vanha@example.com', NOW() - interval '8 days')",
+    )
+    .execute(&db)
+    .await?;
+    let old: Uuid = sqlx::query_scalar("SELECT id FROM newsletter_signups")
+        .fetch_one(&db)
+        .await?;
+    let old = old.to_string();
+    let response = post(&app, "/ConfirmNewsletter", &[("id", old.as_str())]).await?;
+    assert_eq!(flash_cookie(&response), "flash=newsletter-link-expired");
+    assert_eq!(
+        subscribed(&db, "vanha@example.com").await?,
+        Vec::<bool>::new()
+    );
 
     let form = body(
         post(
@@ -802,6 +856,10 @@ async fn thanks_a_bot_but_saves_nothing(db: PgPool) -> TestResult {
     .await?;
     assert_eq!(location(&response), "/");
     assert_eq!(count(&db, "SELECT count(*) FROM customers").await?, 0);
+    assert_eq!(
+        count(&db, "SELECT count(*) FROM newsletter_signups").await?,
+        0
+    );
     assert_eq!(
         count(&db, "SELECT count(*) FROM email_order_jobs").await?,
         0
@@ -1047,10 +1105,11 @@ async fn refuses_changes_sent_from_other_sites(db: PgPool) -> TestResult {
         let response = app.clone().oneshot(subscribe(elsewhere)?).await?;
         assert_eq!(response.status(), StatusCode::FORBIDDEN, "{elsewhere}");
     }
-    assert_eq!(count(&db, "SELECT count(*) FROM customers").await?, 0);
+    let signups = "SELECT count(*) FROM newsletter_signups";
+    assert_eq!(count(&db, signups).await?, 0);
     let response = app.clone().oneshot(subscribe("same-origin")?).await?;
     assert_ne!(response.status(), StatusCode::FORBIDDEN);
-    assert_eq!(count(&db, "SELECT count(*) FROM customers").await?, 1);
+    assert_eq!(count(&db, signups).await?, 1);
     // Reading is fine from anywhere, e.g. a link from another site.
     let page = app
         .clone()

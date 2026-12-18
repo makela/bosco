@@ -87,6 +87,42 @@ pub fn order_mail(
         .map_err(|e| e.to_string())
 }
 
+/// The email asking to confirm a newsletter sign-up with `link`, in plain
+/// text: someone may have typed another's address, so it says what to do
+/// if they didn't sign up
+pub fn newsletter_confirmation(
+    addresses: &Addresses,
+    locale: Locale,
+    signup: &crate::db::Signup,
+    link: &str,
+) -> Result<Message, String> {
+    let t = |text: Text| text.text(locale);
+    let name = words(&[&signup.first_name, &signup.last_name]);
+    let to = Mailbox::new(
+        (!name.is_empty()).then_some(name),
+        signup
+            .email
+            .trim()
+            .parse()
+            .map_err(|e| format!("the sign-up's email isn't an address: {e}"))?,
+    );
+    let mut message = Message::builder().from(addresses.from.clone());
+    if let Some(reply_to) = &addresses.reply_to {
+        message = message.reply_to(reply_to.clone());
+    }
+    message
+        .to(to)
+        .subject(t(Text::NewsletterEmailSubject))
+        .message_id(None)
+        .header(lettre::message::header::ContentType::TEXT_PLAIN)
+        .body(format!(
+            "{}\n\n{link}\n\n{}\n",
+            t(Text::NewsletterEmailIntro),
+            t(Text::NewsletterEmailIgnore)
+        ))
+        .map_err(|e| e.to_string())
+}
+
 /// The IHP app's email, with inline styles as email programs want them
 pub fn html(locale: Locale, invoice: &Invoice, payment_instruction: Option<&str>) -> Markup {
     let t = |text: Text| text.text(locale);

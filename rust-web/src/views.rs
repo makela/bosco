@@ -556,6 +556,20 @@ pub fn unsubscribe_form(site: &Site, email: &str, error: Option<Text>) -> Markup
     }
 }
 
+/// The confirmation email's page: one button, which confirms the sign-up
+/// `id`
+pub fn confirm_newsletter_form(site: &Site, id: &str) -> Markup {
+    let t = |text: Text| text.text(site.locale);
+    html! {
+        h1 { (t(Text::NewsletterConfirm)) }
+        p { (t(Text::NewsletterConfirmHelp)) }
+        form method="POST" action="/ConfirmNewsletter" {
+            input type="hidden" name="id" value=(id);
+            input type="submit" value=(t(Text::NewsletterConfirmButton));
+        }
+    }
+}
+
 /// The customer's names, email, phone and address, a paragraph each
 /// (`renderCustomer`)
 pub fn customer_block(customer: &Customer) -> Markup {

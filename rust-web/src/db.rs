@@ -475,6 +475,114 @@ pub async fn create_subscriber(db: &PgPool, customer: &NewCustomer) -> sqlx::Res
     insert_customer(db, customer).await.map(|_| ())
 }
 
+/// A newsletter sign-up waiting for its confirmation
+#[derive(Debug, Clone, FromRow)]
+pub struct Signup {
+    pub id: Uuid,
+    pub first_name: String,
+    pub last_name: String,
+    pub email: String,
+}
+
+/// How long a sign-up's link works; then the sign-up is deleted
+pub const SIGNUP_DAYS: i32 = 7;
+/// Tries of a sign-up's email, as of an order's
+const SIGNUP_ATTEMPTS: i32 = 10;
+
+/// A sign-up to confirm, for the worker to email, unless the same address
+/// signed up in the last 10 minutes (a second press, or someone sending the
+/// form for another again and again). The worker is woken as for an order.
+pub async fn create_signup(db: &PgPool, customer: &NewCustomer) -> sqlx::Result<()> {
+    let mut tx = db.begin().await?;
+    let inserted = sqlx::query(
+        "INSERT INTO newsletter_signups (first_name, last_name, email)
+         SELECT $1, $2, $3
+         WHERE NOT EXISTS (
+             SELECT 1 FROM newsletter_signups
+             WHERE lower(trim(email)) = lower(trim($3))
+               AND created_at > NOW() - interval '10 minutes')",
+    )
+    .bind(&customer.first_name)
+    .bind(&customer.last_name)
+    .bind(&customer.email)
+    .execute(&mut *tx)
+    .await?;
+    if inserted.rows_affected() > 0 {
+        sqlx::query("SELECT pg_notify('job_available_email_order_jobs', '')")
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await
+}
+
+/// The next sign-up whose email is due: not sent, tried fewer than 10
+/// times, at least 30 seconds after the last try. Its try is counted.
+pub async fn next_signup(db: &PgPool) -> sqlx::Result<Option<Signup>> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "UPDATE newsletter_signups SET attempts = attempts + 1, tried_at = NOW()
+         WHERE id = (
+             SELECT id FROM newsletter_signups
+             WHERE sent_at IS NULL AND attempts < {SIGNUP_ATTEMPTS}
+               AND created_at > NOW() - interval '{SIGNUP_DAYS} days'
+               AND (tried_at IS NULL OR tried_at < NOW() - interval '30 seconds')
+             ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+         RETURNING id, first_name, last_name, email"
+    )))
+    .fetch_optional(db)
+    .await
+}
+
+/// The sign-up's email went (`error` None), or failed
+pub async fn signup_tried(db: &PgPool, id: Uuid, error: Option<&str>) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE newsletter_signups
+         SET sent_at = CASE WHEN $2::text IS NULL THEN NOW() END, last_error = $2
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(error)
+    .execute(db)
+    .await
+    .map(drop)
+}
+
+/// Confirms the sign-up of the link: the customer is on the newsletter,
+/// and the sign-up is gone. None if the link is unknown, used or expired.
+pub async fn confirm_signup(db: &PgPool, id: Uuid) -> sqlx::Result<Option<String>> {
+    let mut tx = db.begin().await?;
+    let signup: Option<Signup> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM newsletter_signups
+         WHERE id = $1 AND created_at > NOW() - interval '{SIGNUP_DAYS} days'
+         RETURNING id, first_name, last_name, email"
+    )))
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(signup) = signup else {
+        return Ok(None);
+    };
+    let customer = NewCustomer {
+        first_name: signup.first_name,
+        last_name: signup.last_name,
+        email: signup.email.clone(),
+        newsletter: true,
+        ..NewCustomer::default()
+    };
+    insert_customer(&mut *tx, &customer).await?;
+    tx.commit().await?;
+    Ok(Some(signup.email))
+}
+
+/// Deletes the sign-ups whose link has expired, as the privacy notice says
+pub async fn purge_signups(db: &PgPool) -> sqlx::Result<u64> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM newsletter_signups WHERE created_at <= NOW() - interval '{SIGNUP_DAYS} days'"
+    )))
+    .execute(db)
+    .await
+    .map(|done| done.rows_affected())
+}
+
 /// An order with its customer, its lines grouped by producer in display
 /// order, the total in cents, and where it's collected, if chosen
 pub struct Invoice {
@@ -1904,6 +2012,14 @@ pub async fn erasure(db: &PgPool, id: Uuid) -> sqlx::Result<Erasure> {
 /// errors.
 pub async fn erase_customer(db: &PgPool, id: Uuid) -> sqlx::Result<Erasure> {
     let mut tx = db.begin().await?;
+    // A sign-up of the same address waiting for its confirmation goes too
+    sqlx::query(
+        "DELETE FROM newsletter_signups WHERE lower(trim(email)) =
+             (SELECT lower(trim(email)) FROM customers WHERE id = $1 AND trim(email) <> '')",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     let ids = same_person(&mut tx, id).await?;
     let (cleared, deleted) = erasure_in(&mut tx, &ids).await?;
     sqlx::query("DELETE FROM customers WHERE id = ANY($1)")

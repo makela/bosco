@@ -90,6 +90,15 @@ pub enum Text {
     UnsubscribeButton,
     Unsubscribed,
     UnsubscribeHelp,
+    NewsletterCheckEmail,
+    NewsletterConfirm,
+    NewsletterConfirmHelp,
+    NewsletterConfirmButton,
+    NewsletterConfirmed,
+    NewsletterLinkExpired,
+    NewsletterEmailSubject,
+    NewsletterEmailIntro,
+    NewsletterEmailIgnore,
 }
 
 impl Text {
@@ -294,6 +303,65 @@ impl Text {
             }
             (Text::UnsubscribeHelp, Locale::Fr) => {
                 "Saisissez l'adresse e-mail à laquelle vous recevez la newsletter\u{a0}: nous ne l'y enverrons plus."
+            }
+            (Text::NewsletterCheckEmail, Locale::Fi) => {
+                "Lähetimme sähköpostin: vahvista uutiskirjeen tilaus sen linkillä."
+            }
+            (Text::NewsletterCheckEmail, Locale::En) => {
+                "We sent you an email: confirm the newsletter with its link."
+            }
+            (Text::NewsletterCheckEmail, Locale::Fr) => {
+                "Nous vous avons envoyé un e-mail\u{a0}: confirmez l'inscription à la newsletter avec son lien."
+            }
+            (Text::NewsletterConfirm, Locale::Fi) => "Vahvista uutiskirjeen tilaus",
+            (Text::NewsletterConfirm, Locale::En) => "Confirm the newsletter",
+            (Text::NewsletterConfirm, Locale::Fr) => "Confirmer l'inscription à la newsletter",
+            (Text::NewsletterConfirmHelp, Locale::Fi) => {
+                "Uutiskirje lähetetään osoitteeseen, jonka vahvistat tästä."
+            }
+            (Text::NewsletterConfirmHelp, Locale::En) => {
+                "The newsletter will be sent to the address you confirm here."
+            }
+            (Text::NewsletterConfirmHelp, Locale::Fr) => {
+                "La newsletter sera envoyée à l'adresse que vous confirmez ici."
+            }
+            (Text::NewsletterConfirmButton, Locale::Fi) => "Vahvista tilaus",
+            (Text::NewsletterConfirmButton, Locale::En) => "Confirm",
+            (Text::NewsletterConfirmButton, Locale::Fr) => "Confirmer",
+            (Text::NewsletterConfirmed, Locale::Fi) => "Uutiskirjeen tilaus on vahvistettu.",
+            (Text::NewsletterConfirmed, Locale::En) => "Your newsletter subscription is confirmed.",
+            (Text::NewsletterConfirmed, Locale::Fr) => {
+                "Votre inscription à la newsletter est confirmée."
+            }
+            (Text::NewsletterLinkExpired, Locale::Fi) => {
+                "Vahvistuslinkki on vanhentunut tai jo käytetty. Tilaa uutiskirje uudestaan."
+            }
+            (Text::NewsletterLinkExpired, Locale::En) => {
+                "The confirmation link has expired or was already used. Please sign up again."
+            }
+            (Text::NewsletterLinkExpired, Locale::Fr) => {
+                "Le lien de confirmation a expiré ou a déjà été utilisé. Inscrivez-vous à nouveau."
+            }
+            (Text::NewsletterEmailSubject, Locale::Fi) => "Vahvista uutiskirjeen tilaus",
+            (Text::NewsletterEmailSubject, Locale::En) => "Confirm the newsletter",
+            (Text::NewsletterEmailSubject, Locale::Fr) => "Confirmez l'inscription à la newsletter",
+            (Text::NewsletterEmailIntro, Locale::Fi) => {
+                "Vahvista Bosco Falconerian uutiskirjeen tilaus tästä linkistä viikon kuluessa:"
+            }
+            (Text::NewsletterEmailIntro, Locale::En) => {
+                "Confirm Bosco Falconeria's newsletter with this link within a week:"
+            }
+            (Text::NewsletterEmailIntro, Locale::Fr) => {
+                "Confirmez l'inscription à la newsletter de Bosco Falconeria avec ce lien dans la semaine\u{a0}:"
+            }
+            (Text::NewsletterEmailIgnore, Locale::Fi) => {
+                "Jos et tilannut uutiskirjettä, voit jättää tämän viestin huomiotta: osoitettasi ei lisätä."
+            }
+            (Text::NewsletterEmailIgnore, Locale::En) => {
+                "If you didn't sign up, you can ignore this email: your address won't be added."
+            }
+            (Text::NewsletterEmailIgnore, Locale::Fr) => {
+                "Si vous ne vous êtes pas inscrit, ignorez cet e-mail\u{a0}: votre adresse ne sera pas ajoutée."
             }
             (Text::Unsubscribed, Locale::Fi) => {
                 "Uutiskirjettä ei enää lähetetä tähän osoitteeseen."

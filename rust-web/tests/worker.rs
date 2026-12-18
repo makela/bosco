@@ -110,6 +110,72 @@ async fn sends_the_order_email(db: PgPool) -> TestResult {
 }
 
 #[sqlx::test(migrations = false)]
+async fn emails_a_newsletter_sign_ups_confirmation_link(db: PgPool) -> TestResult {
+    shop(&db).await?;
+    let signup = |email: &'static str| bosco_web::db::NewCustomer {
+        first_name: "Uutis".into(),
+        last_name: "Tilaaja".into(),
+        email: email.into(),
+        newsletter: true,
+        ..Default::default()
+    };
+    bosco_web::db::create_signup(&db, &signup("uutiset@example.com")).await?;
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM newsletter_signups")
+        .fetch_one(&db)
+        .await?;
+    let stub = AsyncStubTransport::new_ok();
+    let mut sender = worker(&db, Mailer::Stub(stub.clone()));
+    sender.site_url = "https://tilaus.example.fi/".into();
+    assert!(sender.confirm_next_signup().await?);
+    assert!(!sender.confirm_next_signup().await?, "sent once");
+    let sent = stub.messages().await;
+    let [(envelope, message)] = &sent[..] else {
+        panic!("one email")
+    };
+    assert_eq!(envelope.to()[0].to_string(), "uutiset@example.com");
+    // Quoted-printable, as mail programs decode it
+    let message = message
+        .replace("=\r\n", "")
+        .replace("=\n", "")
+        .replace("=3D", "=");
+    assert!(
+        message.contains("Subject: Confirm the newsletter"),
+        "{message}"
+    );
+    assert!(
+        message.contains(&format!(
+            "https://tilaus.example.fi/ConfirmNewsletter?id={id}"
+        )),
+        "{message}"
+    );
+    assert!(message.contains("If you didn't sign up"), "{message}");
+
+    // A failed one is tried again 30 seconds later
+    bosco_web::db::create_signup(&db, &signup("toinen@example.com")).await?;
+    let failing = worker(&db, Mailer::Stub(AsyncStubTransport::new_error()));
+    assert!(failing.confirm_next_signup().await?);
+    assert!(!failing.confirm_next_signup().await?, "not at once");
+    let (attempts, error): (i32, Option<String>) = sqlx::query_as(
+        "SELECT attempts, last_error FROM newsletter_signups WHERE email = 'toinen@example.com'",
+    )
+    .fetch_one(&db)
+    .await?;
+    assert_eq!(attempts, 1);
+    assert!(error.is_some());
+    sqlx::query("UPDATE newsletter_signups SET tried_at = NOW() - interval '31 seconds'")
+        .execute(&db)
+        .await?;
+    assert!(failing.confirm_next_signup().await?);
+
+    // A week later the sign-ups go
+    sqlx::query("UPDATE newsletter_signups SET created_at = NOW() - interval '7 days 1 minute'")
+        .execute(&db)
+        .await?;
+    assert_eq!(bosco_web::db::purge_signups(&db).await?, 2);
+    Ok(())
+}
+
+#[sqlx::test(migrations = false)]
 async fn takes_the_oldest_job_first(db: PgPool) -> TestResult {
     let product = shop(&db).await?;
     let first = order(&db, &product).await?;
