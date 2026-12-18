@@ -127,9 +127,11 @@ CREATE TABLE text_changes (
     producer_id UUID DEFAULT NULL,
     field_name TEXT NOT NULL,
     text_before TEXT NOT NULL,
-    text_after TEXT NOT NULL
+    text_after TEXT NOT NULL,
+    payment_instruction_id UUID DEFAULT NULL
 );
 CREATE INDEX text_changes_product_id_index ON text_changes (product_id);
+CREATE INDEX text_changes_payment_instruction_id_index ON text_changes (payment_instruction_id);
 CREATE INDEX text_changes_producer_id_index ON text_changes (producer_id);
 CREATE INDEX text_changes_user_id_index ON text_changes (user_id);
 ALTER TABLE email_order_jobs ADD CONSTRAINT email_order_jobs_ref_order_id FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE NO ACTION;

@@ -1075,6 +1075,7 @@ pub async fn published(db: &PgPool, kind: TextKind, id: Uuid) -> sqlx::Result<Op
 /// Publishes a new one now
 pub async fn create_published(
     db: &PgPool,
+    user: Uuid,
     kind: TextKind,
     text: &str,
     is_ordering_enabled: bool,
@@ -1088,10 +1089,17 @@ pub async fn create_published(
         .fetch_one(db)
         .await,
         TextKind::Payment => {
-            sqlx::query_scalar("INSERT INTO payment_instructions (text) VALUES ($1) RETURNING id")
-                .bind(text)
-                .fetch_one(db)
-                .await
+            let mut tx = db.begin().await?;
+            let id: Uuid = sqlx::query_scalar(
+                "INSERT INTO payment_instructions (text) VALUES ($1) RETURNING id",
+            )
+            .bind(text)
+            .fetch_one(&mut *tx)
+            .await?;
+            let of = Texts::PaymentInstruction(id);
+            record_text_changes(&mut tx, user, of, &[("text", "", text)]).await?;
+            tx.commit().await?;
+            Ok(id)
         }
         TextKind::Privacy => {
             sqlx::query_scalar("INSERT INTO privacy_notices (text) VALUES ($1) RETURNING id")
@@ -1102,12 +1110,33 @@ pub async fn create_published(
     }
 }
 
-/// Changes one; its publishing time stays
+/// Changes one; its publishing time stays. A payment instruction's change
+/// is recorded, by whom and from what: its account is on every invoice.
 pub async fn update_published(
     db: &PgPool,
+    user: Uuid,
     kind: TextKind,
     changed: &Published,
 ) -> sqlx::Result<()> {
+    if kind == TextKind::Payment {
+        let mut tx = db.begin().await?;
+        let before: Option<String> =
+            sqlx::query_scalar("SELECT text FROM payment_instructions WHERE id = $1 FOR UPDATE")
+                .bind(changed.id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let Some(before) = before else {
+            return Ok(());
+        };
+        sqlx::query("UPDATE payment_instructions SET text = $2 WHERE id = $1")
+            .bind(changed.id)
+            .bind(&changed.text)
+            .execute(&mut *tx)
+            .await?;
+        let of = Texts::PaymentInstruction(changed.id);
+        record_text_changes(&mut tx, user, of, &[("text", &before, &changed.text)]).await?;
+        return tx.commit().await;
+    }
     let query = match kind {
         TextKind::Welcome => sqlx::query(
             "UPDATE welcome_messages SET text = $2, is_ordering_enabled = $3 WHERE id = $1",
@@ -1125,7 +1154,26 @@ pub async fn update_published(
     query.execute(db).await.map(drop)
 }
 
-pub async fn delete_published(db: &PgPool, kind: TextKind, id: Uuid) -> sqlx::Result<()> {
+/// Deletes one; a payment instruction's deletion is recorded like a change
+pub async fn delete_published(
+    db: &PgPool,
+    user: Uuid,
+    kind: TextKind,
+    id: Uuid,
+) -> sqlx::Result<()> {
+    if kind == TextKind::Payment {
+        let mut tx = db.begin().await?;
+        let before: Option<String> =
+            sqlx::query_scalar("DELETE FROM payment_instructions WHERE id = $1 RETURNING text")
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if let Some(before) = before {
+            let of = Texts::PaymentInstruction(id);
+            record_text_changes(&mut tx, user, of, &[("text", &before, "")]).await?;
+        }
+        return tx.commit().await;
+    }
     let sql = match kind {
         TextKind::Welcome => "DELETE FROM welcome_messages WHERE id = $1",
         TextKind::Payment => "DELETE FROM payment_instructions WHERE id = $1",
@@ -1363,6 +1411,7 @@ pub struct TextChange {
 pub enum Texts {
     Producer(Uuid),
     Product(Uuid),
+    PaymentInstruction(Uuid),
 }
 
 /// The text changes of a producer or product, newest first
@@ -1380,8 +1429,27 @@ pub async fn text_changes(db: &PgPool, of: Texts) -> sqlx::Result<Vec<TextChange
              WHERE product_id = $1 ORDER BY text_changes.created_at DESC",
             id,
         ),
+        Texts::PaymentInstruction(id) => (
+            "SELECT text_changes.created_at, email, field_name, text_before, text_after
+             FROM text_changes JOIN users ON users.id = text_changes.user_id
+             WHERE payment_instruction_id = $1 ORDER BY text_changes.created_at DESC",
+            id,
+        ),
     };
     sqlx::query_as(sql).bind(id).fetch_all(db).await
+}
+
+/// The changes of all the payment instructions, also of deleted ones,
+/// newest first
+pub async fn payment_instruction_changes(db: &PgPool) -> sqlx::Result<Vec<TextChange>> {
+    sqlx::query_as(
+        "SELECT text_changes.created_at, email, field_name, text_before, text_after
+         FROM text_changes JOIN users ON users.id = text_changes.user_id
+         WHERE payment_instruction_id IS NOT NULL
+         ORDER BY text_changes.created_at DESC",
+    )
+    .fetch_all(db)
+    .await
 }
 
 /// Records which of the texts changed, (field, before, after), by whom
@@ -1391,20 +1459,22 @@ async fn record_text_changes(
     of: Texts,
     texts: &[(&str, &str, &str)],
 ) -> sqlx::Result<()> {
-    let (producer, product) = match of {
-        Texts::Producer(id) => (Some(id), None),
-        Texts::Product(id) => (None, Some(id)),
+    let (producer, product, payment) = match of {
+        Texts::Producer(id) => (Some(id), None, None),
+        Texts::Product(id) => (None, Some(id), None),
+        Texts::PaymentInstruction(id) => (None, None, Some(id)),
     };
     for (field, before, after) in texts {
         if before != after {
             sqlx::query(
-                "INSERT INTO text_changes (user_id, producer_id, product_id, field_name,
-                                           text_before, text_after)
-                 VALUES ($1, $2, $3, $4, $5, $6)",
+                "INSERT INTO text_changes (user_id, producer_id, product_id, payment_instruction_id,
+                                           field_name, text_before, text_after)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7)",
             )
             .bind(user)
             .bind(producer)
             .bind(product)
+            .bind(payment)
             .bind(field)
             .bind(before)
             .bind(after)

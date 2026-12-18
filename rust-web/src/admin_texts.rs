@@ -27,7 +27,7 @@ use uuid::Uuid;
 
 use crate::admin::{self, Crumb};
 use crate::admin_orders::date_time;
-use crate::db::{self, Published, TextKind};
+use crate::db::{self, AdminUser, Published, TextKind, Texts};
 use crate::permission::Permission;
 use crate::query;
 use crate::session::{FLASH_ERROR, FLASH_SUCCESS, Session};
@@ -146,11 +146,18 @@ async fn require_allowed(
     headers: &HeaderMap,
     uri: &Uri,
 ) -> Result<std::result::Result<Session, Response>> {
-    Ok(
-        admin::require_permission(state, headers, uri, Permission::ManagePublishedTexts)
-            .await?
-            .map(|(_, session)| session),
-    )
+    Ok(require_user(state, headers, uri)
+        .await?
+        .map(|(_, session)| session))
+}
+
+/// As `require_allowed`, with the user, for a change recorded by whom
+async fn require_user(
+    state: &AppState,
+    headers: &HeaderMap,
+    uri: &Uri,
+) -> Result<std::result::Result<(AdminUser, Session), Response>> {
+    admin::require_permission(state, headers, uri, Permission::ManagePublishedTexts).await
 }
 
 pub async fn index(
@@ -164,6 +171,10 @@ pub async fn index(
         Err(response) => return Ok(response),
     };
     let rows = db::all_published(&state.db, kind).await?;
+    let changes = match kind {
+        TextKind::Payment => db::payment_instruction_changes(&state.db).await?,
+        _ => Vec::new(),
+    };
     let n = names(kind);
     let mut crumbs = vec![Crumb::link("Home", admin::WELCOME), Crumb::text(n.plural)];
     let new_path = format!("/admin/New{}", n.model);
@@ -203,6 +214,10 @@ pub async fn index(
                     }
                 }
             }
+        }
+        // Also of the deleted ones: who changed the account on the invoices
+        @if kind == TextKind::Payment {
+            (crate::admin_producers::text_history(&changes))
         }
     };
     Ok(admin::page(&state, session, &content))
@@ -334,12 +349,12 @@ async fn find(
     headers: &HeaderMap,
     uri: &Uri,
     change: Option<Change>,
-) -> Result<std::result::Result<(Published, Session), Response>> {
+) -> Result<std::result::Result<(Published, AdminUser, Session), Response>> {
     let Some(id) = id_of(kind, uri) else {
         return Ok(Err(bad_request()));
     };
-    let session = match require_allowed(state, headers, uri).await? {
-        Ok(session) => session,
+    let (user, session) = match require_user(state, headers, uri).await? {
+        Ok(found) => found,
         Err(response) => return Ok(Err(response)),
     };
     if let Some(change) = change
@@ -349,7 +364,7 @@ async fn find(
         return Ok(Err(refuse(state, session, kind)));
     }
     match db::published(&state.db, kind, id).await? {
-        Some(text) => Ok(Ok((text, session))),
+        Some(text) => Ok(Ok((text, user, session))),
         None => Ok(Err(
             crate::not_found(State(state.clone()), headers.clone()).await
         )),
@@ -362,7 +377,7 @@ pub async fn show(
     headers: HeaderMap,
     uri: Uri,
 ) -> Result<Response> {
-    let (text, session) = match find(kind, &state, &headers, &uri, None).await? {
+    let (text, _, session) = match find(kind, &state, &headers, &uri, None).await? {
         Ok(found) => found,
         Err(response) => return Ok(response),
     };
@@ -377,9 +392,18 @@ pub async fn show(
     if !(state.site.demo && refused_on_demo(kind, Change::Edit)) {
         crumbs.push(Crumb::link("Edit", &edit));
     }
+    let changes = match kind {
+        TextKind::Payment => {
+            db::text_changes(&state.db, Texts::PaymentInstruction(text.id)).await?
+        }
+        _ => Vec::new(),
+    };
     let content = html! {
         (admin::breadcrumb(&crumbs))
         (markdown(&text.text))
+        @if kind == TextKind::Payment {
+            (crate::admin_producers::text_history(&changes))
+        }
     };
     Ok(admin::page(&state, session, &content))
 }
@@ -390,7 +414,7 @@ pub async fn edit(
     headers: HeaderMap,
     uri: Uri,
 ) -> Result<Response> {
-    let (text, session) = match find(kind, &state, &headers, &uri, Some(Change::Edit)).await? {
+    let (text, _, session) = match find(kind, &state, &headers, &uri, Some(Change::Edit)).await? {
         Ok(found) => found,
         Err(response) => return Ok(response),
     };
@@ -455,8 +479,8 @@ pub async fn create(
     uri: Uri,
     form: FormResult,
 ) -> Result<Response> {
-    let mut session = match require_allowed(&state, &headers, &uri).await? {
-        Ok(session) => session,
+    let (user, mut session) = match require_user(&state, &headers, &uri).await? {
+        Ok(found) => found,
         Err(response) => return Ok(response),
     };
     if state.site.demo && refused_on_demo(kind, Change::New) {
@@ -472,12 +496,13 @@ pub async fn create(
     fill(kind, false, &mut text, &fields, &uri);
     let id = db::create_published(
         &state.db,
+        user.id,
         kind,
         &text.text,
         text.is_ordering_enabled.unwrap_or(false),
     )
     .await?;
-    tracing::info!(?kind, %id, "published");
+    tracing::info!(?kind, %id, user = %user.id, "published");
     session.set_text(FLASH_SUCCESS, &created(kind, "created"));
     Ok(admin::with_session(
         &state,
@@ -493,15 +518,15 @@ pub async fn update(
     uri: Uri,
     form: FormResult,
 ) -> Result<Response> {
-    let (mut text, mut session) =
+    let (mut text, user, mut session) =
         match find(kind, &state, &headers, &uri, Some(Change::Edit)).await? {
             Ok(found) => found,
             Err(response) => return Ok(response),
         };
     let fields = form.map(|Form(fields)| fields).unwrap_or_default();
     fill(kind, state.site.demo, &mut text, &fields, &uri);
-    db::update_published(&state.db, kind, &text).await?;
-    tracing::info!(?kind, id = %text.id, "updated");
+    db::update_published(&state.db, user.id, kind, &text).await?;
+    tracing::info!(?kind, id = %text.id, user = %user.id, "updated");
     session.set_text(FLASH_SUCCESS, &created(kind, "updated"));
     Ok(admin::with_session(
         &state,
@@ -516,13 +541,13 @@ pub async fn delete(
     headers: HeaderMap,
     uri: Uri,
 ) -> Result<Response> {
-    let (text, mut session) = match find(kind, &state, &headers, &uri, Some(Change::Delete)).await?
-    {
-        Ok(found) => found,
-        Err(response) => return Ok(response),
-    };
-    db::delete_published(&state.db, kind, text.id).await?;
-    tracing::info!(?kind, id = %text.id, "deleted");
+    let (text, user, mut session) =
+        match find(kind, &state, &headers, &uri, Some(Change::Delete)).await? {
+            Ok(found) => found,
+            Err(response) => return Ok(response),
+        };
+    db::delete_published(&state.db, user.id, kind, text.id).await?;
+    tracing::info!(?kind, id = %text.id, user = %user.id, "deleted");
     session.set_text(FLASH_SUCCESS, &created(kind, "deleted"));
     Ok(admin::with_session(
         &state,

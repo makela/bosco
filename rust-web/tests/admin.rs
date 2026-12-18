@@ -1581,6 +1581,63 @@ async fn a_demo_keeps_its_texts(db: PgPool) -> TestResult {
     Ok(())
 }
 
+/// Who changed the payment instructions and from what is kept: the account
+/// on every invoice is in them. Also of deleted ones, on the list.
+#[sqlx::test(migrations = false)]
+async fn payment_instruction_changes_are_recorded(db: PgPool) -> TestResult {
+    admin(&db).await?;
+    let app = site(db.clone(), false);
+    let boss = user_with(&db, "boss@example.com", (true, false, false)).await?;
+    let promoter = user_with(&db, "promo@example.com", (false, false, true)).await?;
+    let iban = |text: &'static str| [("text", text)];
+    let response = send(
+        &app,
+        Method::POST,
+        "/admin/CreatePaymentInstruction",
+        &boss,
+        &iban("IBAN FI11 1111"),
+    )
+    .await?;
+    let show = location(&response).to_string();
+    let id = show.split('=').next_back().unwrap_or_default().to_string();
+    send(
+        &app,
+        Method::POST,
+        &format!("/admin/UpdatePaymentInstruction?paymentInstructionId={id}"),
+        &promoter,
+        &iban("IBAN FI66 6666"),
+    )
+    .await?;
+    let page = text(send(&app, Method::GET, &show, &boss, &[]).await?).await?;
+    let history = &page[page.find("Text changes").expect("a history")..];
+    let promo = history.find("promo@example.com").unwrap();
+    let created = history.find("boss@example.com").unwrap();
+    assert!(promo < created, "newest first: {history}");
+    assert!(history.contains("Was: IBAN FI11 1111") && history.contains("Now: IBAN FI66 6666"));
+
+    send(
+        &app,
+        Method::DELETE,
+        &format!("/admin/DeletePaymentInstruction?paymentInstructionId={id}"),
+        &promoter,
+        &[],
+    )
+    .await?;
+    let list =
+        text(send(&app, Method::GET, "/admin/PaymentInstructions", &boss, &[]).await?).await?;
+    assert!(
+        list.contains("Was: IBAN FI66 6666") && list.contains("Now: (empty)"),
+        "{list}"
+    );
+    let changes: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM text_changes WHERE payment_instruction_id IS NOT NULL",
+    )
+    .fetch_one(&db)
+    .await?;
+    assert_eq!(changes, 3);
+    Ok(())
+}
+
 /// Promoters write the welcome messages, payment instructions and privacy
 /// notices; delivery people none of them
 #[sqlx::test(migrations = false)]
