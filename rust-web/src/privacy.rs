@@ -36,7 +36,7 @@ Tietosuoja-asiat: [tilan sähköpostiosoite]
 
 - Bosco Falconeria.
 - Tilaukset Suomessa keräävät ja toimittavat paikalliset järjestäjät [nimi ja yhteystiedot]. He käsittelevät tietoja tilan puolesta ja vain tilauksia ja toimituksia varten (henkilötietojen käsittelijät, 28 artikla). [Noutopaikan jakelija näkee vain oman noutopaikkansa tilaukset.]
-- Palvelin- ja sähköpostipalvelut [palveluntarjoajat], jotka ovat EU:ssa. Tietoja ei siirretä EU:n ja ETA:n ulkopuolelle.
+- Palvelin-, varmuuskopio- ja sähköpostipalvelut [palveluntarjoajat], jotka ovat EU:ssa. Varmuuskopiot ovat salattuja, eikä niiden säilyttäjä voi lukea niitä. Tietoja ei siirretä EU:n ja ETA:n ulkopuolelle.
 
 Emme myy tietojasi emmekä anna niitä muiden markkinointiin.
 
@@ -44,6 +44,7 @@ Emme myy tietojasi emmekä anna niitä muiden markkinointiin.
 
 - Tilaukset ja laskut: 10 vuotta tilausvuoden lopusta, kuten Italian kirjanpitolaki vaatii (siviililain 2220 §). Sen jälkeen nimi ja yhteystiedot poistetaan.
 - Uutiskirje: kunnes perut sen. Perumisen jälkeen säilytämme merkinnän perumisesta, jottei uutiskirjettä lähetetä sinulle uudestaan.
+- Palvelimen varmuuskopiot, joilla sivusto palautetaan vikatilanteessa: enintään 3 kuukautta, joten poistetut tiedot häviävät niistäkin viimeistään silloin.
 
 ## Oikeutesi
 
@@ -74,7 +75,7 @@ Privacy contact: [the farm's email address]
 
 - Bosco Falconeria.
 - The local organizers who collect and deliver the orders in [country]: [name and contact details]. They handle your details on the farm's behalf, only for orders and deliveries (processors, Article 28). [A pickup point's deliverer sees only that point's orders.]
-- The server and email services, [providers], in the EU. Your details aren't transferred outside the EU and EEA.
+- The server, backup and email services, [providers], in the EU. The backups are encrypted, and their keeper can't read them. Your details aren't transferred outside the EU and EEA.
 
 We never sell your details or give them to others for their marketing.
 
@@ -82,6 +83,7 @@ We never sell your details or give them to others for their marketing.
 
 - Orders and invoices: 10 years from the end of the year of the order, as Italian accounting law requires (Article 2220 of the Civil Code). After that, names and contact details are removed.
 - Newsletter: until you unsubscribe. After that we keep a note that you left, so that it isn't sent to you again.
+- Backups of the server, for recovering from a failure: up to 3 months, so deleted details are gone from them by then too.
 
 ## Your rights
 
@@ -112,7 +114,7 @@ Contact pour la protection des données : [adresse e-mail de l'exploitation]
 
 - Bosco Falconeria.
 - Les organisateurs locaux qui recueillent et livrent les commandes en [pays] : [nom et coordonnées]. Ils traitent vos données pour le compte de l'exploitation, uniquement pour les commandes et les livraisons (sous-traitants, article 28). [Le livreur d'un point de retrait ne voit que les commandes de ce point.]
-- Les services d'hébergement et d'e-mail, [prestataires], situés dans l'UE. Vos données ne sont pas transférées hors de l'UE et de l'EEE.
+- Les services d'hébergement, de sauvegarde et d'e-mail, [prestataires], situés dans l'UE. Les sauvegardes sont chiffrées, et leur hébergeur ne peut pas les lire. Vos données ne sont pas transférées hors de l'UE et de l'EEE.
 
 Nous ne vendons jamais vos données et ne les cédons à personne pour son marketing.
 
@@ -120,6 +122,7 @@ Nous ne vendons jamais vos données et ne les cédons à personne pour son marke
 
 - Commandes et factures : 10 ans à compter de la fin de l'année de la commande, comme l'exige la loi comptable italienne (article 2220 du Code civil). Ensuite, les noms et coordonnées sont supprimés.
 - Newsletter : jusqu'à votre désabonnement. Nous gardons ensuite une trace de votre départ, pour ne plus vous l'envoyer.
+- Sauvegardes du serveur, pour le rétablir après une panne : 3 mois au plus, de sorte que les données supprimées en disparaissent aussi.
 
 ## Vos droits
 
