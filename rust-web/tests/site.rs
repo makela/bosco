@@ -849,6 +849,13 @@ async fn an_order_subscribes_with_the_box_and_unsubscribes_without_it(db: PgPool
     // Unticked: off the newsletter, also for the earlier orders
     order(&app, email, &[], &[(catalog.oil, 1)]).await?;
     assert_eq!(subscribed(&db, email).await?, [false, false, false]);
+    // Customers with orders keep their details for the accounts
+    let named = count(
+        &db,
+        "SELECT count(*) FROM customers WHERE first_name = 'Maija'",
+    )
+    .await?;
+    assert_eq!(named, 3);
     let left: i64 = count(
         &db,
         "SELECT count(*) FROM customers WHERE unsubscribed_at IS NOT NULL",
@@ -884,6 +891,30 @@ async fn unsubscribes_an_email_whatever_its_case(db: PgPool) -> TestResult {
             .fetch_all(&db)
             .await?;
     assert_eq!(still, ["pekka@example.com"]);
+    // Only on the newsletter, never ordered: only the note that they left
+    let left: Vec<(String, String, String, String)> = sqlx::query_as(
+        "SELECT email, first_name, phone, reverse_name FROM customers
+         WHERE unsubscribed_at IS NOT NULL ORDER BY email COLLATE \"C\"",
+    )
+    .fetch_all(&db)
+    .await?;
+    assert_eq!(
+        left,
+        [
+            (
+                "Maija@Example.com".into(),
+                String::new(),
+                String::new(),
+                String::new()
+            ),
+            (
+                "maija@example.com".into(),
+                String::new(),
+                String::new(),
+                String::new()
+            ),
+        ]
+    );
 
     // An email not on the list gets the same answer, so the form doesn't
     // tell who gets the newsletter

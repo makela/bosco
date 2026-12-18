@@ -67,7 +67,9 @@ pub fn order_mail(
         (!name.is_empty()).then_some(name),
         address
             .parse()
-            .map_err(|e| format!("the customer's email {address:?}: {e}"))?,
+            // Not the address itself: the error goes to the log too. The
+            // order's page shows it next to the error.
+            .map_err(|e| format!("the customer's email isn't an address: {e}"))?,
     );
     let mut message = Message::builder().from(addresses.from.clone());
     if let Some(reply_to) = &addresses.reply_to {
@@ -326,7 +328,11 @@ mod tests {
         let mut invoice = invoice();
         invoice.order.customer.email = "not an address".into();
         let error = order_mail(&Addresses::default(), Locale::En, &invoice, None).unwrap_err();
-        assert!(error.contains("\"not an address\""), "{error}");
+        assert!(
+            error.starts_with("the customer's email isn't an address"),
+            "{error}"
+        );
+        assert!(!error.contains("not an address\""), "{error}");
     }
 
     #[test]

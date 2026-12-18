@@ -215,10 +215,7 @@ impl Worker {
             .await
             .map_err(|e| e.to_string())?;
         if let Mailer::Off = self.mailer {
-            tracing::info!(
-                "Emails are off for this instance: not sending order {order_id} to {}",
-                invoice.order.customer.email
-            );
+            tracing::info!("Emails are off for this instance: not sending order {order_id}");
             return Ok(());
         }
         let message = order_mail(

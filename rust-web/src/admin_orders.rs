@@ -569,8 +569,23 @@ async fn step(
             return Ok(admin::access_denied(&state, session));
         }
     }
-    if !db::mark(&state.db, id, step).await? {
-        return Ok(crate::not_found(State(state), headers).await);
+    match db::mark(&state.db, id, step).await? {
+        db::Marked::Done => {}
+        db::Marked::NoSuchOrder => return Ok(crate::not_found(State(state), headers).await),
+        db::Marked::AlreadyDone => {
+            let why = match step {
+                Step::Invoiced => "The order is already invoiced, or cancelled",
+                Step::Paid => "The order is already paid, or cancelled",
+                Step::Delivered => "The order is already delivered, or cancelled",
+                Step::Cancelled => "The order is already cancelled, or paid and so not cancelled",
+            };
+            session.set_text(FLASH_ERROR, why);
+            return Ok(admin::with_session(
+                &state,
+                &session,
+                admin::found(&show_path(id)),
+            ));
+        }
     }
     tracing::info!(user = %user.id, order = %id, ?step, "marked the order");
     let (message, to) = match step {
@@ -698,8 +713,17 @@ pub async fn update_pickup_point(
     let Some(point) = db::pickup_point(&state.db, point).await? else {
         return Ok(bad_request());
     };
+    // Not moved: no such order, or a cancelled one
     if !db::set_pickup_point(&state.db, id, point.id).await? {
-        return Ok(crate::not_found(State(state), headers).await);
+        if db::point_of_order(&state.db, id).await?.is_none() {
+            return Ok(crate::not_found(State(state), headers).await);
+        }
+        session.set_text(FLASH_ERROR, "A cancelled order isn't moved");
+        return Ok(admin::with_session(
+            &state,
+            &session,
+            admin::found(&show_path(id)),
+        ));
     }
     tracing::info!(user = %user.id, order = %id, pickup_point = %point.id, "moved the order");
     session.set_text(

@@ -991,6 +991,32 @@ async fn the_buttons_mark_the_order(db: PgPool) -> TestResult {
     .await?;
     assert_eq!(jobs, 1);
 
+    // A second press, e.g. from an old page, changes nothing
+    let paid_at: Option<chrono::DateTime<chrono::Utc>> =
+        sqlx::query_scalar("SELECT paid_at FROM orders")
+            .fetch_one(&db)
+            .await?;
+    let response = press(Method::POST, "UpdateMarkPaidOrder", &[]).await?;
+    assert_eq!(location(&response), show);
+    assert_eq!(
+        session_after(&response, &boss)
+            .get_text(FLASH_ERROR)
+            .as_deref(),
+        Some("The order is already paid, or cancelled")
+    );
+    let again: Option<chrono::DateTime<chrono::Utc>> =
+        sqlx::query_scalar("SELECT paid_at FROM orders")
+            .fetch_one(&db)
+            .await?;
+    assert_eq!(again, paid_at);
+    // A paid order isn't cancelled
+    let response = press(Method::POST, "DeleteCancelOrder", &[("_method", "DELETE")]).await?;
+    assert_eq!(location(&response), show);
+    assert!(!done("cancelled").await?);
+    sqlx::query("UPDATE orders SET paid_at = NULL")
+        .execute(&db)
+        .await?;
+
     // Cancelling is a DELETE, from the page's js-delete link
     let response = press(Method::POST, "DeleteCancelOrder", &[]).await?;
     assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
@@ -1017,6 +1043,14 @@ async fn the_buttons_mark_the_order(db: PgPool) -> TestResult {
         .fetch_one(&db)
         .await?;
     assert_eq!(jobs, 1);
+    // Nor is it marked any further
+    for step in ["UpdateInvoiceOrder", "UpdateMarkPaidOrder"] {
+        sqlx::query("UPDATE orders SET invoiced_at = NULL, paid_at = NULL")
+            .execute(&db)
+            .await?;
+        press(Method::POST, step, &[]).await?;
+        assert!(!done("invoiced").await? && !done("paid").await?, "{step}");
+    }
     Ok(())
 }
 
@@ -1611,13 +1645,15 @@ async fn old_customer(db: &PgPool) -> sqlx::Result<Uuid> {
 }
 
 #[sqlx::test(migrations = false)]
-async fn customers_are_listed_once_per_name(db: PgPool) -> TestResult {
+async fn customers_are_listed_once_per_name_and_email(db: PgPool) -> TestResult {
     admin(&db).await?;
     listed_order(&db, "Eeva", "2026-01-15 12:00:00+00", 300, "").await?;
-    // An older customer of the same name: the list shows the newest
+    // An older customer of the same name and email in other case: the list
+    // shows the newest. Another person of the same name is there too.
     sqlx::query(
         "INSERT INTO customers (first_name, last_name, email, phone, reverse_name, created_at)
-         VALUES ('Eeva', 'Aalto', 'old@example.com', '040', 'aalto eeva', '2020-01-01')",
+         VALUES ('Eeva', 'Aalto', ' X@Example.com', '040', 'aalto eeva', '2020-01-01'),
+                ('Eeva', 'Aalto', 'toinen@example.com', '050', 'aalto eeva', '2019-01-01')",
     )
     .execute(&db)
     .await?;
@@ -1628,8 +1664,30 @@ async fn customers_are_listed_once_per_name(db: PgPool) -> TestResult {
     let eeva = list.find(">Eeva Aalto</a>").unwrap();
     let vanha = list.find(">Vanha Asiakas</a>").unwrap();
     assert!(eeva < vanha, "A to Z by the last name");
-    assert_eq!(list.matches(">Eeva Aalto</a>").count(), 1);
-    assert!(list.contains("<td>x@example.com</td>") && !list.contains("old@example.com"));
+    assert_eq!(list.matches(">Eeva Aalto</a>").count(), 2);
+    assert!(list.contains("<td>x@example.com</td>") && !list.contains("X@Example.com"));
+    assert!(list.contains("<td>toinen@example.com</td>"));
+    Ok(())
+}
+
+#[sqlx::test(migrations = false)]
+async fn those_who_left_the_newsletter_without_ordering_keep_only_the_email(
+    db: PgPool,
+) -> TestResult {
+    admin(&db).await?;
+    // Left before unsubscribing cleared the rest: the night's run does
+    let left: Uuid = sqlx::query_scalar(
+        "INSERT INTO customers (first_name, last_name, email, phone, reverse_name, unsubscribed_at)
+         VALUES ('Lea', 'Lähtijä', 'lea@example.com', '040', 'lähtijä lea', NOW())
+         RETURNING id",
+    )
+    .fetch_one(&db)
+    .await?;
+    assert_eq!(bosco_web::db::anonymize_due(&db).await?, 1);
+    let mut marked = vec![String::new(); 11];
+    marked[5] = "lea@example.com".into();
+    assert_eq!(details(&db, left).await?, Some(marked));
+    assert_eq!(bosco_web::db::anonymize_due(&db).await?, 0);
     Ok(())
 }
 

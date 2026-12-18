@@ -336,11 +336,13 @@ pub async fn delete_pickup_point(db: &PgPool, id: Uuid) -> sqlx::Result<bool> {
 
 /// Moves an order to another pickup point. False if there's no such order.
 pub async fn set_pickup_point(db: &PgPool, order_id: Uuid, point: Uuid) -> sqlx::Result<bool> {
-    let done = sqlx::query("UPDATE orders SET pickup_point_id = $2 WHERE id = $1")
-        .bind(order_id)
-        .bind(point)
-        .execute(db)
-        .await?;
+    let done = sqlx::query(
+        "UPDATE orders SET pickup_point_id = $2 WHERE id = $1 AND cancelled_at IS NULL",
+    )
+    .bind(order_id)
+    .bind(point)
+    .execute(db)
+    .await?;
     Ok(done.rows_affected() == 1)
 }
 
@@ -814,17 +816,50 @@ pub enum Step {
     Cancelled,
 }
 
-/// Marks the order's step done now, as the admin's buttons do. False if
-/// there's no such order.
-pub async fn mark(db: &PgPool, order_id: Uuid, step: Step) -> sqlx::Result<bool> {
+/// What marking an order's step did
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Marked {
+    Done,
+    /// The step was done already, or the order is cancelled (or, to cancel,
+    /// paid): a second click or an old page changes nothing
+    AlreadyDone,
+    NoSuchOrder,
+}
+
+/// Marks the order's step done now, as the admin's buttons do, unless it's
+/// done already or the order is cancelled; a paid order isn't cancelled.
+pub async fn mark(db: &PgPool, order_id: Uuid, step: Step) -> sqlx::Result<Marked> {
     let sql = match step {
-        Step::Invoiced => "UPDATE orders SET invoiced_at = NOW() WHERE id = $1",
-        Step::Paid => "UPDATE orders SET paid_at = NOW() WHERE id = $1",
-        Step::Delivered => "UPDATE orders SET delivered_at = NOW() WHERE id = $1",
-        Step::Cancelled => "UPDATE orders SET cancelled_at = NOW() WHERE id = $1",
+        Step::Invoiced => {
+            "UPDATE orders SET invoiced_at = NOW()
+             WHERE id = $1 AND invoiced_at IS NULL AND cancelled_at IS NULL"
+        }
+        Step::Paid => {
+            "UPDATE orders SET paid_at = NOW()
+             WHERE id = $1 AND paid_at IS NULL AND cancelled_at IS NULL"
+        }
+        Step::Delivered => {
+            "UPDATE orders SET delivered_at = NOW()
+             WHERE id = $1 AND delivered_at IS NULL AND cancelled_at IS NULL"
+        }
+        Step::Cancelled => {
+            "UPDATE orders SET cancelled_at = NOW()
+             WHERE id = $1 AND cancelled_at IS NULL AND paid_at IS NULL"
+        }
     };
     let done = sqlx::query(sql).bind(order_id).execute(db).await?;
-    Ok(done.rows_affected() == 1)
+    if done.rows_affected() == 1 {
+        return Ok(Marked::Done);
+    }
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM orders WHERE id = $1)")
+        .bind(order_id)
+        .fetch_one(db)
+        .await?;
+    Ok(if exists {
+        Marked::AlreadyDone
+    } else {
+        Marked::NoSuchOrder
+    })
 }
 
 /// The order's customer's email and whether it was cancelled, if there's
@@ -1114,16 +1149,18 @@ pub struct AdminCustomer {
     pub unsubscribed_at: Option<DateTime<Utc>>,
 }
 
-/// One customer per name, A to Z by the last name, each name's newest: a
-/// customer who ordered every year is in once, as they wrote it last
+/// One customer per name and email, A to Z by the last name, each one's
+/// newest: a customer who ordered every year is in once, as they wrote it
+/// last, and two people of the same name are both there
 pub async fn customers_by_name(db: &PgPool) -> sqlx::Result<Vec<AdminCustomer>> {
     sqlx::query_as(
-        "SELECT DISTINCT ON (reverse_name) id, email, phone, first_name, last_name, street_address,
+        "SELECT DISTINCT ON (reverse_name, lower(trim(email)))
+                id, email, phone, first_name, last_name, street_address,
                 postal_code, city, billing_name, name, address, subscribed_at, unsubscribed_at
          FROM customers
          -- Not those whose names were cleared after the accounting period
          WHERE NOT (name = '' AND first_name = '' AND last_name = '')
-         ORDER BY reverse_name, created_at DESC, id",
+         ORDER BY reverse_name, lower(trim(email)), created_at DESC, id",
     )
     .fetch_all(db)
     .await
@@ -1252,15 +1289,30 @@ async fn unsubscribe_in(conn: &mut sqlx::PgConnection, email: &str) -> sqlx::Res
     if ids.is_empty() {
         return Ok(0);
     }
-    sqlx::query(
+    let count = sqlx::query(
         "UPDATE customers SET subscribed_at = NULL, unsubscribed_at = NOW()
          WHERE id = ANY($1)",
     )
     .bind(&ids)
     .execute(&mut *conn)
-    .await
-    .map(|done| done.rows_affected())
+    .await?
+    .rows_affected();
+    // Of those only on the newsletter, with no order to keep for the
+    // accounts, only the note that they left stays: the email
+    let left = format!("UPDATE customers SET {CLEARED} WHERE id = ANY($1) AND {NO_ORDERS}");
+    sqlx::query(sqlx::AssertSqlSafe(left))
+        .bind(&ids)
+        .execute(&mut *conn)
+        .await?;
+    Ok(count)
 }
+
+/// All but the email cleared
+const CLEARED: &str = "name = '', first_name = '', last_name = '', reverse_name = '',
+     phone = '', address = '', street_address = '', postal_code = '', city = '',
+     billing_name = '', last_modified_at = NOW()";
+
+const NO_ORDERS: &str = "NOT EXISTS (SELECT 1 FROM orders WHERE orders.customer_id = customers.id)";
 
 /// Puts the customer on the newsletter again, when they ask the admin to
 pub async fn resubscribe(db: &PgPool, id: Uuid) -> sqlx::Result<()> {
@@ -1601,7 +1653,8 @@ const DUE: &str = "COALESCE(
 /// accounting period: the phone, address and invoice name always; the name
 /// too unless they get the newsletter, which lasts until they leave it; and
 /// the email too unless it's on the newsletter or the record that it left
-/// it. Their orders' email jobs lose their errors, which may name the
+/// it. Those who left the newsletter and never ordered keep only the email
+/// whenever they left (as unsubscribing does now; this catches the earlier). Their orders' email jobs lose their errors, which may name the
 /// address. Order amounts stay. The number of customers changed; again
 /// it's 0, as what's left isn't due.
 pub async fn anonymize_due(db: &PgPool) -> sqlx::Result<u64> {
@@ -1618,7 +1671,7 @@ pub async fn anonymize_due(db: &PgPool) -> sqlx::Result<u64> {
              reverse_name = CASE WHEN {keep_name} THEN reverse_name ELSE '' END,
              email = CASE WHEN {keep_email} THEN email ELSE '' END,
              last_modified_at = NOW()
-         WHERE {DUE}
+         WHERE ({DUE} OR (subscribed_at IS NULL AND unsubscribed_at IS NOT NULL AND {NO_ORDERS}))
            AND (phone <> '' OR address <> '' OR street_address <> '' OR postal_code <> ''
                 OR city <> '' OR billing_name <> ''
                 OR (NOT {keep_name}
