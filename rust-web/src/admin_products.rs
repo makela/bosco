@@ -406,6 +406,9 @@ pub async fn create(
             Ok(found) => found,
             Err(response) => return Ok(response),
         };
+    if state.site.demo {
+        return Ok(admin::refused_on_demo(&state, session, "/admin/Products"));
+    }
     let fields = form.map(|Form(fields)| fields).unwrap_or_default();
     let producers = producers(&state).await?;
     let filled = ProductForm::blank().fill(&fields, true);
@@ -438,6 +441,9 @@ pub async fn update(
             Ok(found) => found,
             Err(response) => return Ok(response),
         };
+    if state.site.demo {
+        return Ok(admin::refused_on_demo(&state, session, "/admin/Products"));
+    }
     let fields = form.map(|Form(fields)| fields).unwrap_or_default();
     let producers = producers(&state).await?;
     let manage = user.roles.can(Permission::ManageShop);
@@ -472,6 +478,9 @@ pub async fn delete(
             Ok(found) => found,
             Err(response) => return Ok(response),
         };
+    if state.site.demo {
+        return Ok(admin::refused_on_demo(&state, session, "/admin/Products"));
+    }
     let p = &row.product;
     if !db::delete_product(&state.db, p.id).await? {
         session.set_text(

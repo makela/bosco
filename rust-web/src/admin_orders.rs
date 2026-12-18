@@ -163,7 +163,7 @@ pub fn year_select(years: std::ops::RangeInclusive<i32>, shown: i32) -> Markup {
     html! {
         label {
             "Year "
-            select name="year" onchange="this.form.submit()" {
+            select.js-submit-on-change name="year" {
                 @for year in years {
                     option selected=[selected(year == shown)] { (year) }
                 }
@@ -180,7 +180,7 @@ pub fn point_select(points: &[db::PickupPoint], shown: AtPoint, every_order: boo
         @if !points.is_empty() {
             label {
                 "Pickup point "
-                select name="pickupPoint" onchange="this.form.submit()" {
+                select.js-submit-on-change name="pickupPoint" {
                     option value="" selected=[selected(shown == AtPoint::Any)] { "all" }
                     @for point in points {
                         option value=(point.id) selected=[selected(shown == AtPoint::Point(point.id))] {
@@ -239,7 +239,7 @@ fn list_page(state: &AppState, view: &ListView) -> Markup {
     let checkbox = |name: &str, on: bool, label: &str| {
         html! {
             label {
-                input type="checkbox" name=(name) checked=[on.then_some("checked")] onchange="this.form.submit()";
+                input.js-submit-on-change type="checkbox" name=(name) checked=[on.then_some("checked")];
                 (label)
             }
         }
@@ -251,7 +251,7 @@ fn list_page(state: &AppState, view: &ListView) -> Markup {
             (point_select(view.points, filter.at, view.every_order))
             label {
                 "Sort by "
-                select name="ordering" onchange="this.form.submit()" {
+                select.js-submit-on-change name="ordering" {
                     option selected=[selected(filter.order_by == OrderBy::Name)] { "customer" }
                     option selected=[selected(filter.order_by == OrderBy::OrderedAt)] { "ordered at" }
                     option selected=[selected(filter.order_by == OrderBy::Price)] { "price" }
@@ -259,7 +259,7 @@ fn list_page(state: &AppState, view: &ListView) -> Markup {
             }
             label {
                 "Sort direction "
-                select name="orderDir" onchange="this.form.submit()" {
+                select.js-submit-on-change name="orderDir" {
                     option selected=[selected(!filter.descending)] { "ascending" }
                     option selected=[selected(filter.descending)] { "descending" }
                 }

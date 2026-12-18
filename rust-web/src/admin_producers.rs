@@ -298,6 +298,9 @@ pub async fn create(
             Ok(found) => found,
             Err(response) => return Ok(response),
         };
+    if state.site.demo {
+        return Ok(admin::refused_on_demo(&state, session, "/admin/Producers"));
+    }
     let fields = form.map(|Form(fields)| fields).unwrap_or_default();
     let blank = CatalogProducer {
         id: Uuid::nil(),
@@ -329,6 +332,9 @@ pub async fn update(
             Ok(found) => found,
             Err(response) => return Ok(response),
         };
+    if state.site.demo {
+        return Ok(admin::refused_on_demo(&state, session, "/admin/Producers"));
+    }
     let fields = form.map(|Form(fields)| fields).unwrap_or_default();
     let manage = user.roles.can(Permission::ManageShop);
     let after = filled(before.clone(), &fields, manage);
@@ -355,6 +361,9 @@ pub async fn delete(
             Ok(found) => found,
             Err(response) => return Ok(response),
         };
+    if state.site.demo {
+        return Ok(admin::refused_on_demo(&state, session, "/admin/Producers"));
+    }
     if !db::delete_producer(&state.db, producer.id).await? {
         session.set_text(
             FLASH_ERROR,

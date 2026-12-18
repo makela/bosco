@@ -90,13 +90,25 @@ fn flash_message(site: &Site, flash: Flash) -> Markup {
 
 /// Markdown, as the welcome message, the producers' descriptions and the
 /// payment instructions are written. HTML in it is shown as text, as MMark
-/// in the IHP app doesn't pass it through either. A paragraph of pictures
-/// only has a class, for those on successive lines to be side by side.
+/// in the IHP app doesn't pass it through either. Links and pictures go
+/// only to web and email addresses, or the site's own: one to another kind,
+/// such as `javascript:`, is left as its text. A paragraph of pictures only
+/// has a class, for those on successive lines to be side by side.
 pub fn markdown(text: &str) -> Markup {
+    // Whether each link or picture open is kept, for its end
+    let mut kept = Vec::new();
     let mut events: Vec<Event> = Parser::new(text)
-        .map(|event| match event {
-            Event::Html(html) | Event::InlineHtml(html) => Event::Text(html),
-            other => other,
+        .filter_map(|event| match event {
+            Event::Html(html) | Event::InlineHtml(html) => Some(Event::Text(html)),
+            Event::Start(Tag::Link { ref dest_url, .. } | Tag::Image { ref dest_url, .. }) => {
+                let safe = safe_address(dest_url);
+                kept.push(safe);
+                safe.then_some(event)
+            }
+            Event::End(TagEnd::Link | TagEnd::Image) => {
+                kept.pop().unwrap_or(false).then_some(event)
+            }
+            other => Some(other),
         })
         .collect();
     let mut start = None;
@@ -117,6 +129,23 @@ pub fn markdown(text: &str) -> Markup {
     let mut out = String::new();
     pulldown_cmark::html::push_html(&mut out, events.into_iter());
     PreEscaped(out)
+}
+
+/// Whether a link may go to `address`: a web or email address, or one on the
+/// site (no scheme). Browsers skip spaces and control characters in a
+/// scheme, so they don't count here either.
+fn safe_address(address: &str) -> bool {
+    let plain: String = address
+        .chars()
+        .filter(|c| !c.is_whitespace() && !c.is_control())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    match plain.find([':', '/', '?', '#']) {
+        Some(at) if plain[at..].starts_with(':') => {
+            matches!(&plain[..at], "http" | "https" | "mailto")
+        }
+        _ => true,
+    }
 }
 
 /// The class of a paragraph with nothing but pictures: one or several
@@ -361,7 +390,7 @@ fn product_row(site: &Site, product: &Product, quantity: Option<&i64>) -> Markup
                 span.product-price { (money(site.locale, i64::from(product.price))) }
             }
             span.product-quantity {
-                input type="number" min="0" name=(product.id)
+                input type="number" min="0" max=(crate::MAX_QUANTITY) name=(product.id)
                     value=(quantity.map(i64::to_string).unwrap_or_default()) aria-label=(format!("{}, {}", product.name, product.package));
                 " " (Text::Pieces.text(site.locale))
             }
@@ -637,6 +666,35 @@ mod tests {
         assert_eq!(sent(&[1, 2], None), (None, required));
         assert_eq!(sent(&[1, 2], Some("")), (None, required));
         assert_eq!(sent(&[1, 2], Some("nonsense")), (None, changed));
+    }
+
+    #[test]
+    fn markdown_links_only_to_web_and_email_addresses() {
+        for safe in [
+            "https://example.com/",
+            "http://example.com",
+            "mailto:tilaus@example.com",
+            "/pictures/1.jpg",
+            "#tilaus",
+            "tilaus?x=y:z",
+        ] {
+            let html = markdown(&format!("[Katso]({safe})")).0;
+            assert!(html.contains("<a href="), "{safe}: {html}");
+        }
+        for unsafe_address in [
+            "javascript:alert(1)",
+            "JavaScript:alert(1)",
+            "<java\tscript:alert(1)>",
+            "data:text/html,<script>alert(1)</script>",
+            "vbscript:x",
+        ] {
+            let html = markdown(&format!("[Katso]({unsafe_address}) tästä")).0;
+            assert!(!html.contains("<a"), "{unsafe_address}: {html}");
+            assert!(html.contains("Katso tästä"), "{unsafe_address}: {html}");
+        }
+        let picture = markdown("![Kuva](javascript:alert(1))").0;
+        assert!(!picture.contains("<img"), "{picture}");
+        assert!(picture.contains("Kuva"), "{picture}");
     }
 
     #[test]

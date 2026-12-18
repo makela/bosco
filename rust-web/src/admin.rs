@@ -94,6 +94,17 @@ pub(crate) fn with_session(
 }
 
 /// IHP's `redirectTo`, a 302
+/// A demo's refusal to change its producers, products or pickup points,
+/// which everyone using the demo sees on its order form: back to `list`,
+/// saying why
+pub(crate) fn refused_on_demo(state: &AppState, mut session: Session, list: &str) -> Response {
+    session.set_text(
+        FLASH_ERROR,
+        "The demo's producers, products and pickup points can't be changed, as everyone using the demo sees them.",
+    );
+    with_session(state, &session, found(list))
+}
+
 pub(crate) fn found(to: &str) -> impl IntoResponse + use<> {
     (StatusCode::FOUND, [(header::LOCATION, to.to_string())])
 }

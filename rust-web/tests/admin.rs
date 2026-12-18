@@ -1409,6 +1409,63 @@ async fn long_lists_are_on_one_page(db: PgPool) -> TestResult {
 /// On a demo only ordering opens and closes: the welcome text and the
 /// payment details stay
 #[sqlx::test(migrations = false)]
+async fn a_demo_keeps_its_catalog_and_pickup_points(db: PgPool) -> TestResult {
+    admin(&db).await?;
+    let producer: Uuid = sqlx::query_scalar(
+        "INSERT INTO producers (name, subject, description) VALUES ('Tila', '', 'Hyvä') RETURNING id",
+    )
+    .fetch_one(&db)
+    .await?;
+    let app = site(db.clone(), true);
+    let boss = user_with(&db, "boss@example.com", (true, false, false)).await?;
+    for (uri, list) in [
+        ("/admin/CreateProducer".to_string(), "/admin/Producers"),
+        (
+            format!("/admin/UpdateProducer?producerId={producer}"),
+            "/admin/Producers",
+        ),
+        (
+            format!("/admin/DeleteProducer?producerId={producer}"),
+            "/admin/Producers",
+        ),
+        ("/admin/CreateProduct".to_string(), "/admin/Products"),
+        (
+            "/admin/CreatePickupPoint".to_string(),
+            "/admin/PickupPoints",
+        ),
+    ] {
+        let fields = [
+            ("name", "[Katso](https://example.com)"),
+            ("_method", "DELETE"),
+        ];
+        let fields = if uri.contains("Delete") {
+            &fields[1..]
+        } else {
+            &fields[..1]
+        };
+        let response = send(&app, Method::POST, &uri, &boss, fields).await?;
+        assert_eq!(location(&response), list, "{uri}");
+        assert!(
+            session_after(&response, &boss)
+                .get_text(FLASH_ERROR)
+                .is_some(),
+            "{uri}"
+        );
+    }
+    let names: Vec<String> = sqlx::query_scalar("SELECT name FROM producers")
+        .fetch_all(&db)
+        .await?;
+    assert_eq!(names, ["Tila"]);
+    let others: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM products) + (SELECT count(*) FROM pickup_points)",
+    )
+    .fetch_one(&db)
+    .await?;
+    assert_eq!(others, 0);
+    Ok(())
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_demo_keeps_its_texts(db: PgPool) -> TestResult {
     admin(&db).await?;
     let welcome: Uuid = sqlx::query_scalar(

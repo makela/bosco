@@ -257,13 +257,13 @@ impl Text {
                 "\u{a0}: connectez-vous en un clic comme administrateur, livreur ou promoteur."
             }
             (Text::DemoBanner, Locale::Fi) => {
-                "Tämä on esittelyversio. Tilaukset eivät ole oikeita, eikä mitään toimiteta tai laskuteta. Käytä keksittyjä tietoja."
+                "Tämä on esittelyversio. Tilaukset eivät ole oikeita, eikä mitään toimiteta tai laskuteta. Käytä keksittyjä tietoja: kaikki esittelyn käyttäjät näkevät ne, kunnes tiedot palautetaan yöllä."
             }
             (Text::DemoBanner, Locale::En) => {
-                "This is a demo. Orders are not real, and nothing will be shipped or billed. Please use made-up details."
+                "This is a demo. Orders are not real, and nothing will be shipped or billed. Please use made-up details: everyone trying the demo sees them until it is reset at night."
             }
             (Text::DemoBanner, Locale::Fr) => {
-                "Ceci est une démo. Les commandes ne sont pas réelles\u{a0}: rien ne sera livré ni facturé. Utilisez des coordonnées fictives."
+                "Ceci est une démo. Les commandes ne sont pas réelles\u{a0}: rien ne sera livré ni facturé. Utilisez des coordonnées fictives\u{a0}: tous les visiteurs de la démo les voient jusqu'à sa remise à zéro la nuit."
             }
             (Text::DemoDoNotPay, Locale::Fi) => "Esittelylasku – älä maksa.",
             (Text::DemoDoNotPay, Locale::En) => "Demo invoice – do not pay.",

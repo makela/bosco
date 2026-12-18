@@ -1,5 +1,13 @@
 // The admin's script, in place of the IHP app's prod.js: only what the Rust
 // admin's pages use of it. Forms and links work without it.
+
+// Filters that apply when changed, without a button. The pages' policy runs
+// no scripts written in their HTML, so not an onchange attribute.
+document.addEventListener('DOMContentLoaded', function () {
+    document.querySelectorAll('.js-submit-on-change').forEach(function (field) {
+        field.addEventListener('change', function () { field.form.submit(); });
+    });
+});
 document.addEventListener('DOMContentLoaded', function () {
     // A js-delete link asks first, unless it's js-delete-no-confirm, then
     // sends a POST with _method=DELETE to its address, which the site takes

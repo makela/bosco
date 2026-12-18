@@ -104,15 +104,28 @@ let
         nginxLocations = lib.mkOption {
           type = lib.types.attrsOf (lib.types.attrsOf lib.types.str);
           readOnly = true;
-          default = {
-            "/".proxyPass = "http://${listenAddressOf config.host config.port}";
-            # A photo for a welcome message may be 20 MB, which the site
-            # checks; nginx's limit for the rest is NixOS's 10 MB
-            "= /admin/CreatePicture" = {
+          default =
+            let
               proxyPass = "http://${listenAddressOf config.host config.port}";
-              extraConfig = "client_max_body_size 21m;";
+              # Each address may send the forms that email someone or try a
+              # password a few times a minute
+              limited = {
+                inherit proxyPass;
+                extraConfig = "limit_req zone=bosco_forms burst=5 nodelay; limit_req_status 429;";
+              };
+            in
+            {
+              "/".proxyPass = proxyPass;
+              # A photo for a welcome message may be 20 MB, which the site
+              # checks; nginx's limit for the rest is NixOS's 10 MB
+              "= /admin/CreatePicture" = {
+                inherit proxyPass;
+                extraConfig = "client_max_body_size 21m;";
+              };
+              "= /CreateOrder" = limited;
+              "= /CreateEmail" = limited;
+              "= /admin/CreateSession" = limited;
             };
-          };
           defaultText = lib.literalExpression ''
             {
               "/".proxyPass = "http://127.0.0.1:3300";
@@ -120,11 +133,20 @@ let
                 proxyPass = "http://127.0.0.1:3300";
                 extraConfig = "client_max_body_size 21m;";
               };
+              "= /CreateOrder" = {
+                proxyPass = "http://127.0.0.1:3300";
+                extraConfig = "limit_req zone=bosco_forms burst=5 nodelay; limit_req_status 429;";
+              };
+              "= /CreateEmail" = { …the same… };
+              "= /admin/CreateSession" = { …the same… };
             }
           '';
           description = ''
             The instance's nginx locations: everything to the site, the static
-            files included, and photos of up to 20 MB in the admin. For an nginx virtual host:
+            files included, and photos of up to 20 MB in the admin. Sending an order,
+            the newsletter form or the admin's login is limited per client address
+            with the zone bosco_forms, which the module adds to nginx's http block.
+            For an nginx virtual host:
             locations = config.services.bosco.instances.<name>.nginxLocations;
           '';
         };
@@ -699,18 +721,31 @@ in
     };
 
     # Defaults, so that a host can have e.g. a certificate of its own
-    services.nginx = lib.mkIf (hosted != { }) {
-      enable = true;
-      virtualHosts = lib.mkMerge (
-        lib.mapAttrsToList (_: instance: {
-          ${instance.domain} = {
-            enableACME = lib.mkDefault true;
-            forceSSL = lib.mkDefault true;
-            locations = instance.nginxLocations;
-          };
-        }) hosted
-      );
-    };
+    services.nginx = lib.mkMerge [
+      {
+        # The zone of nginxLocations' limit on the forms: only sending one
+        # counts, per client address
+        appendHttpConfig = ''
+          map $request_method $bosco_form_sender {
+            POST $binary_remote_addr;
+            default "";
+          }
+          limit_req_zone $bosco_form_sender zone=bosco_forms:1m rate=6r/m;
+        '';
+      }
+      (lib.mkIf (hosted != { }) {
+        enable = true;
+        virtualHosts = lib.mkMerge (
+          lib.mapAttrsToList (_: instance: {
+            ${instance.domain} = {
+              enableACME = lib.mkDefault true;
+              forceSSL = lib.mkDefault true;
+              locations = instance.nginxLocations;
+            };
+          }) hosted
+        );
+      })
+    ];
     networking.firewall.allowedTCPPorts = lib.mkIf (hosted != { }) [
       80
       443

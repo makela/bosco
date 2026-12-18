@@ -538,6 +538,48 @@ async fn refuses_a_quantity_that_is_not_a_whole_number(db: PgPool) -> TestResult
 }
 
 #[sqlx::test(migrations = false)]
+async fn refuses_huge_quantities_and_overlong_fields(db: PgPool) -> TestResult {
+    let catalog = shop(&db).await?;
+    let app = site(db.clone(), false);
+    let huge = [(catalog.oil.to_string(), "1000".to_string())];
+    let response = post(
+        &app,
+        "/CreateOrder",
+        &order_fields("huge@example.com", &[], &huge),
+    )
+    .await?;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let most = [(catalog.oil.to_string(), "999".to_string())];
+    let response = post(
+        &app,
+        "/CreateOrder",
+        &order_fields("most@example.com", &[], &most),
+    )
+    .await?;
+    assert_ne!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(customers_with(&db, "most@example.com").await?, 1);
+
+    let long = "x".repeat(301);
+    let fields = order_fields(
+        "long@example.com",
+        &[("streetAddress", long.as_str())],
+        &most,
+    );
+    let response = post(&app, "/CreateOrder", &fields).await?;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(customers_with(&db, "long@example.com").await?, 0);
+    let response = post(
+        &app,
+        "/CreateEmail",
+        &[("firstName", long.as_str()), ("email", "long@example.com")],
+    )
+    .await?;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(customers_with(&db, "long@example.com").await?, 0);
+    Ok(())
+}
+
+#[sqlx::test(migrations = false)]
 async fn refuses_the_order_when_an_ordered_product_or_its_producer_was_disabled(
     db: PgPool,
 ) -> TestResult {
@@ -947,6 +989,41 @@ async fn shows_the_newest_privacy_notice_or_else_the_default(db: PgPool) -> Test
 }
 
 #[sqlx::test(migrations = false)]
+async fn refuses_changes_sent_from_other_sites(db: PgPool) -> TestResult {
+    schema(&db).await?;
+    let app = site(db.clone(), false);
+    let subscribe = |fetch_site: &'static str| {
+        Request::post("/CreateEmail")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header("sec-fetch-site", fetch_site)
+            .body(Body::from(
+                "firstName=Uutis&lastName=Tilaaja&email=uutiset%40example.com&contact_me_by_fax_only=",
+            ))
+    };
+    // A sibling subdomain, e.g. a demo, is the same site but not the same
+    // origin: refused like any other site.
+    for elsewhere in ["same-site", "cross-site"] {
+        let response = app.clone().oneshot(subscribe(elsewhere)?).await?;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{elsewhere}");
+    }
+    assert_eq!(count(&db, "SELECT count(*) FROM customers").await?, 0);
+    let response = app.clone().oneshot(subscribe("same-origin")?).await?;
+    assert_ne!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(count(&db, "SELECT count(*) FROM customers").await?, 1);
+    // Reading is fine from anywhere, e.g. a link from another site.
+    let page = app
+        .clone()
+        .oneshot(
+            Request::get("/")
+                .header("sec-fetch-site", "cross-site")
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(page.status(), StatusCode::OK);
+    Ok(())
+}
+
+#[sqlx::test(migrations = false)]
 async fn keeps_every_page_out_of_other_sites_frames(db: PgPool) -> TestResult {
     schema(&db).await?;
     let app = site(db, false);
@@ -959,7 +1036,7 @@ async fn keeps_every_page_out_of_other_sites_frames(db: PgPool) -> TestResult {
         };
         assert_eq!(
             header(header::CONTENT_SECURITY_POLICY),
-            Some("frame-ancestors 'none'"),
+            Some(bosco_web::CONTENT_SECURITY_POLICY),
             "{path}"
         );
         assert_eq!(header(header::X_FRAME_OPTIONS), Some("DENY"), "{path}");

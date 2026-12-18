@@ -285,6 +285,13 @@ pub async fn create(
         Ok(session) => session,
         Err(response) => return Ok(response),
     };
+    if state.site.demo {
+        return Ok(admin::refused_on_demo(
+            &state,
+            session,
+            "/admin/PickupPoints",
+        ));
+    }
     let fields = form.map(|Form(fields)| fields).unwrap_or_default();
     let point = filled(blank(), &fields);
     let ticked = ticked(&fields).unwrap_or_default();
@@ -310,6 +317,13 @@ pub async fn update(
         Ok(found) => found,
         Err(response) => return Ok(response),
     };
+    if state.site.demo {
+        return Ok(admin::refused_on_demo(
+            &state,
+            session,
+            "/admin/PickupPoints",
+        ));
+    }
     let fields = form.map(|Form(fields)| fields).unwrap_or_default();
     let point = filled(before, &fields);
     let ticked = match ticked(&fields) {
@@ -339,6 +353,13 @@ pub async fn delete(
         Ok(found) => found,
         Err(response) => return Ok(response),
     };
+    if state.site.demo {
+        return Ok(admin::refused_on_demo(
+            &state,
+            session,
+            "/admin/PickupPoints",
+        ));
+    }
     if !db::delete_pickup_point(&state.db, point.id).await? {
         session.set_text(
             FLASH_ERROR,

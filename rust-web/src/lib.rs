@@ -287,11 +287,30 @@ pub(crate) fn quantities(params: &Params, products: &[db::Product]) -> Option<Ha
         match params.get(&product.id.to_string()).map(String::as_str) {
             None | Some("") => {}
             Some(value) => {
-                quantities.insert(product.id, value.parse::<i64>().ok()?);
+                let quantity = value.parse::<i64>().ok()?;
+                if quantity > MAX_QUANTITY {
+                    return None;
+                }
+                quantities.insert(product.id, quantity);
             }
         }
     }
     Some(quantities)
+}
+
+/// The most pieces of a product in one order: more is no real order (and
+/// the database's column would overflow)
+pub const MAX_QUANTITY: i64 = 999;
+
+/// The longest value a public form's field may have: a name or an address
+/// is far shorter, and the order's email repeats them
+const MAX_FIELD_LENGTH: usize = 300;
+
+/// Whether a public form came with a field longer than any real one
+fn too_long(params: &Params) -> bool {
+    params
+        .values()
+        .any(|value| value.chars().count() > MAX_FIELD_LENGTH)
 }
 
 /// The pickup point of a sent order form, checked against those open now
@@ -365,6 +384,9 @@ async fn create_order(
     // it is thanked on the front page
     if is_spam(&params, "/CreateOrder") {
         return Ok(redirect_with(Flash::OrderSent, "/"));
+    }
+    if too_long(&params) {
+        return Ok(StatusCode::BAD_REQUEST.into_response());
     }
     // Ordering can close while the customer is still filling in the form
     if !ordering_open(&state).await? {
@@ -461,6 +483,9 @@ async fn create_email(
     if is_spam(&params, "/CreateEmail") {
         return Ok(redirect_with(Flash::DetailsSaved, "/"));
     }
+    if too_long(&params) {
+        return Ok(StatusCode::BAD_REQUEST.into_response());
+    }
     let params: Params = params
         .into_iter()
         .filter(|(name, _)| matches!(name.as_str(), "firstName" | "lastName" | "email"))
@@ -541,9 +566,47 @@ async fn static_or_not_found(
 /// Headers for every response, unless it has its own: no page of the site
 /// in another's frame, where a visitor could be made to click the admin's
 /// buttons unseen (`frame-ancestors`, and `X-Frame-Options` for older
-/// browsers); content only of the type it says; only the site's address,
+/// browsers); scripts only from the site's own files, not written in a page
+/// or in a link (`script-src`), so that text someone got onto a page can't
+/// run as script; content only of the type it says; only the site's address,
 /// not the page's, to other sites; and, over HTTPS, HTTPS only from then on
 /// (this host only: not its subdomains, which may be other servers)
+pub const CONTENT_SECURITY_POLICY: &str =
+    "frame-ancestors 'none'; script-src 'self'; object-src 'none'; base-uri 'none'";
+
+/// Refuses requests that change something when the browser says they come
+/// from another site: a page elsewhere, or a sibling subdomain such as a demo
+/// or a test site, which the cookie's SameSite=Lax doesn't keep out, can't
+/// send the admin's forms with an admin's cookie. Browsers tell it in
+/// `Sec-Fetch-Site`, older ones in `Origin`; a request with neither (not
+/// from a browser's page) has no cookie of a visitor to misuse.
+async fn same_site_writes(
+    State(state): State<Arc<AppState>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let reading = matches!(
+        *request.method(),
+        axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS
+    );
+    if !reading && from_elsewhere(request.headers(), state.site.base_url.as_deref()) {
+        tracing::warn!(path = %request.uri().path(), "Refused a request from another site");
+        return (StatusCode::FORBIDDEN, "Forbidden: sent from another site").into_response();
+    }
+    next.run(request).await
+}
+
+fn from_elsewhere(headers: &HeaderMap, base_url: Option<&str>) -> bool {
+    let header = |name| headers.get(name).and_then(|value| value.to_str().ok());
+    match header("sec-fetch-site") {
+        Some(site) => !matches!(site, "same-origin" | "none"),
+        None => match (header("origin"), base_url) {
+            (Some(origin), Some(base)) => origin != base.trim_end_matches('/'),
+            _ => false,
+        },
+    }
+}
+
 async fn security_headers(
     State(state): State<Arc<AppState>>,
     request: axum::extract::Request,
@@ -556,7 +619,7 @@ async fn security_headers(
             .entry(name)
             .or_insert(HeaderValue::from_static(value));
     };
-    set(header::CONTENT_SECURITY_POLICY, "frame-ancestors 'none'");
+    set(header::CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY);
     set(header::X_FRAME_OPTIONS, "DENY");
     set(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
     set(header::REFERRER_POLICY, "strict-origin-when-cross-origin");
@@ -776,8 +839,44 @@ pub fn app(state: Arc<AppState>) -> Router {
         .fallback(static_or_not_found)
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
+            same_site_writes,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
             security_headers,
         ))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tells_requests_from_other_sites() {
+        let headers = |pairs: &[(&'static str, &'static str)]| {
+            let mut headers = HeaderMap::new();
+            for (name, value) in pairs {
+                headers.insert(*name, HeaderValue::from_static(value));
+            }
+            headers
+        };
+        let base = Some("https://tilaus.example.fi");
+        let fetch = |site| headers(&[("sec-fetch-site", site)]);
+        assert!(!from_elsewhere(&fetch("same-origin"), base));
+        assert!(!from_elsewhere(&fetch("none"), base));
+        assert!(from_elsewhere(&fetch("same-site"), base));
+        assert!(from_elsewhere(&fetch("cross-site"), base));
+        // Older browsers only tell the origin.
+        let origin = |origin| headers(&[("origin", origin)]);
+        assert!(!from_elsewhere(&origin("https://tilaus.example.fi"), base));
+        assert!(from_elsewhere(
+            &origin("https://demo.tilaus.example.fi"),
+            base
+        ));
+        assert!(!from_elsewhere(&origin("https://other.example"), None));
+        // Not from a browser's page.
+        assert!(!from_elsewhere(&HeaderMap::new(), base));
+    }
 }

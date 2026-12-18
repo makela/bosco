@@ -110,7 +110,11 @@ let
             proxyPass = "http://127.0.0.1:3301";
             extraConfig = "client_max_body_size 21m;";
           };
-        };
+        }
+        // lib.genAttrs [ "= /CreateOrder" "= /CreateEmail" "= /admin/CreateSession" ] (_: {
+          proxyPass = "http://127.0.0.1:3301";
+          extraConfig = "limit_req zone=bosco_forms burst=5 nodelay; limit_req_status 429;";
+        });
         sockets = [ ];
       };
     };
