@@ -396,7 +396,9 @@ let
   listenAddress = instance: listenAddressOf instance.host instance.port;
 
   # The services only read from the Nix store, write to their state directory,
-  # and talk to PostgreSQL, the reverse proxy and, from the worker, SMTP.
+  # and talk to PostgreSQL, the reverse proxy and, from the worker, SMTP. Only
+  # the worker sending emails, and a site listening beyond this machine, have
+  # a way out.
   hardening = {
     CapabilityBoundingSet = "";
     NoNewPrivileges = true;
@@ -427,6 +429,23 @@ let
       "~@privileged"
     ];
     UMask = "0077";
+  };
+
+  # For a service that only talks to PostgreSQL, over its socket in
+  # /run/postgresql: no network of its own, so it can't reach anything or be
+  # reached, and only Unix sockets
+  noNetwork = {
+    PrivateNetwork = true;
+    RestrictAddressFamilies = [ "AF_UNIX" ];
+  };
+
+  # The site, when it listens on a loopback address for the reverse proxy:
+  # it only talks with this machine (it sends no emails, the worker does)
+  isLoopback =
+    host: host == "localhost" || host == "::1" || lib.hasPrefix "127." host;
+  localOnly = {
+    IPAddressDeny = "any";
+    IPAddressAllow = "localhost";
   };
 
   services =
@@ -508,7 +527,7 @@ let
           APP_SCHEMA = "${instance.flake}/db/Schema.sql";
           APP_FIXTURES = fixtures;
         };
-        serviceConfig = serviceConfig // {
+        serviceConfig = serviceConfig // noNetwork // {
           Type = "oneshot";
           # Stays active, so a new version's migrations run on the next switch
           RemainAfterExit = true;
@@ -532,10 +551,13 @@ let
           IHP_SESSION_SECRET_FILE = "${state}/session.aes";
           IHP_BASEURL = instance.baseUrl;
         };
-        serviceConfig = serviceConfig // {
-          ExecStart = lib.getExe instance.package;
-          Restart = "always";
-        };
+        serviceConfig =
+          serviceConfig
+          // lib.optionalAttrs (isLoopback instance.host) localOnly
+          // {
+            ExecStart = lib.getExe instance.package;
+            Restart = "always";
+          };
       };
 
       "bosco-${name}-worker" = {
@@ -564,6 +586,8 @@ let
           };
         serviceConfig =
           serviceConfig
+          # Without emails it only needs the database
+          // lib.optionalAttrs (!instance.sendEmails) noNetwork
           // {
             ExecStart = "${instance.package}/bin/bosco-worker";
             Restart = "always";
@@ -579,7 +603,7 @@ let
         after = after ++ [ migrate ];
         inherit requires;
         inherit environment;
-        serviceConfig = serviceConfig // {
+        serviceConfig = serviceConfig // noNetwork // {
           Type = "oneshot";
           ExecStart = "${instance.package}/bin/bosco-anonymize";
         };
@@ -594,7 +618,7 @@ let
         environment = environment // {
           APP_FIXTURES = fixtures;
         };
-        serviceConfig = serviceConfig // {
+        serviceConfig = serviceConfig // noNetwork // {
           Type = "oneshot";
           ExecStart = "${instance.package}/bin/bosco-reset-demo";
         };

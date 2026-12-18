@@ -416,6 +416,49 @@ let
       });
     };
 
+    # Only the worker sending emails can reach other machines
+    testServicesOnlyHaveTheNetworkTheyNeed = {
+      expr =
+        lib.mapAttrs
+          (
+            _: service:
+            lib.filterAttrs (_: value: value != null) {
+              private = service.serviceConfig.PrivateNetwork or null;
+              deny = service.serviceConfig.IPAddressDeny or null;
+              allow = service.serviceConfig.IPAddressAllow or null;
+            }
+          )
+          (
+            lib.filterAttrs (
+              name: _: lib.hasPrefix "bosco-fi" name || lib.hasPrefix "bosco-staging" name
+            ) services
+          );
+      expected = {
+        bosco-fi.deny = "any";
+        bosco-fi.allow = "localhost";
+        bosco-fi-worker = { };
+        bosco-fi-migrate.private = true;
+        bosco-fi-anonymize.private = true;
+        bosco-staging.deny = "any";
+        bosco-staging.allow = "localhost";
+        bosco-staging-worker.private = true;
+        bosco-staging-migrate.private = true;
+        bosco-staging-anonymize.private = true;
+      };
+    };
+
+    # One listening for other machines takes them
+    testASiteListeningBeyondThisMachineTakesConnections = {
+      expr =
+        (evaluate (quiet {
+          open = {
+            baseUrl = "https://tilaus.example.fi";
+            host = "0.0.0.0";
+          };
+        })).systemd.services.bosco-open.serviceConfig ? IPAddressDeny;
+      expected = false;
+    };
+
     testTheReadmeSetupPassesTheChecks = {
       expr = failedAssertions server;
       expected = [ ];
