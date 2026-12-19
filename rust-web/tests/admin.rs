@@ -180,7 +180,7 @@ async fn the_login_page(db: PgPool) -> TestResult {
     assert!(!page.contains("dev-reload"), "{page}");
     assert!(page.contains(r#"<form method="POST" action="/admin/CreateSession">"#));
     assert!(page.contains(
-        r#"<input name="email" value="" type="email" class="form-control" placeholder="Email" aria-label="Email" required autofocus>"#
+        r#"<input name="email" value="" type="email" class="form-control" placeholder="Email" aria-label="Email" autocomplete="username" required autofocus>"#
     ));
     assert!(!page.contains("demo"), "{page}");
     let reload = send(
@@ -226,7 +226,7 @@ async fn shows_the_ihp_apps_message_once(db: PgPool) -> TestResult {
     let response = send(&app, Method::GET, "/admin/NewSession", &session, &[]).await?;
     let after = session_after(&response, &session);
     assert!(text(response).await?.contains(
-        r#"<div class="bg-green-100 border border-green-500 text-green-900 px-4 py-3 rounded relative">Please log in to access this page</div>"#
+        r#"<div role="status" class="bg-green-100 border border-green-500 text-green-900 px-4 py-3 rounded relative">Please log in to access this page</div>"#
     ));
     assert_eq!(after.get_text(FLASH_SUCCESS), None);
     Ok(())
@@ -293,7 +293,7 @@ async fn a_wrong_password_is_counted(db: PgPool) -> TestResult {
     // The message on the login page
     let response = send(&app, Method::GET, "/admin/NewSession", &session, &[]).await?;
     assert!(text(response).await?.contains(
-        r#"<div class="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded relative">Invalid Credentials</div>"#
+        r#"<div role="alert" class="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded relative">Invalid Credentials</div>"#
     ));
     Ok(())
 }
@@ -777,7 +777,8 @@ async fn lists_a_years_orders(db: PgPool) -> TestResult {
     assert!(list.contains(&format!(
         r#"<form method="POST" action="/admin/UpdateMarkPaidOrder?orderId={cecilia}">"#
     )));
-    assert_eq!(list.matches("Mark as paid").count(), 2);
+    assert_eq!(list.matches(r#"value="Mark as paid""#).count(), 2);
+    assert!(list.contains(r#"aria-label="Mark as paid: Cecilia Aalto""#));
     assert!(list.contains(r#"href="/admin/NewOrder">New</a>"#));
 
     let old = page("/admin/Orders?year=2025").await?;
@@ -885,7 +886,7 @@ async fn an_orders_page_has_the_steps_the_roles_allow(db: PgPool) -> TestResult 
         shown.contains("<p>Cecilia Aalto</p><p>x@example.com</p>"),
         "{shown}"
     );
-    assert!(shown.contains(r#"<td class="normal">Oil (1 l)</td><td>2</td>"#));
+    assert!(shown.contains(r#"<td class="normal" lang="fi">Oil (1 l)</td><td>2</td>"#));
     assert!(shown.contains(r#"<a class="hover:text-gray-700" href="/admin/Orders">Orders</a>"#));
     assert!(shown.contains(r#"<p id="email-history">The invoice hasn't been emailed.</p>"#));
     assert_eq!(
@@ -1196,7 +1197,7 @@ async fn the_admin_takes_an_order_of_anything_without_an_email(db: PgPool) -> Te
 
     let form = text(send(&app, Method::GET, "/admin/NewOrder", &driver, &[]).await?).await?;
     assert!(form.contains(r#"<form method="POST" action="/admin/CreateOrder">"#));
-    assert!(form.contains("<h2>Zeta Oy</h2>") && form.contains(&format!(r#"name="{zeta}""#)));
+    assert!(form.contains(">Zeta Oy</h2>") && form.contains(&format!(r#"name="{zeta}""#)));
     assert!(
         form.contains("<title>Manage Bosco Falconeria</title>"),
         "the admin's layout"
@@ -1243,7 +1244,9 @@ async fn the_admins_order_form_says_what_is_missing(db: PgPool) -> TestResult {
     let response = send(&app, Method::POST, "/admin/CreateOrder", &boss, &fields).await?;
     assert_eq!(response.status(), StatusCode::OK);
     let page = text(response).await?;
-    assert!(page.contains(r#"<div class="unavailable-notice" role="alert">"#));
+    assert!(
+        page.contains(r#"<div class="unavailable-notice" role="alert" tabindex="-1" autofocus>"#)
+    );
     assert!(page.contains(r#"value="Meikäläinen""#));
 
     // A missing name: the form again, with the quantity kept
@@ -1794,7 +1797,7 @@ async fn customers_are_added_changed_and_deleted(db: PgPool) -> TestResult {
     )
     .await?;
     assert!(
-        page.contains(r#"<div class="text-red-500 text-xs italic">Tämä kenttä vaaditaan</div>"#)
+        page.contains(r#"<div class="text-red-500 text-xs italic" id="customer_firstName_error" lang="fi">Tämä kenttä vaaditaan</div>"#)
     );
     assert!(page.contains("Postinumerossa on viisi numeroa"));
     let customers: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM customers")

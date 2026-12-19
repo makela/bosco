@@ -68,6 +68,19 @@ impl<'a> Field<'a> {
         }
     }
 
+    /// The ids of what's under the field, for its `aria-describedby`
+    fn described_by(&self) -> Option<String> {
+        let id = self.id();
+        let error = self.error.map(|_| format!("{id}_error"));
+        let help = self.help.map(|_| format!("{id}_help"));
+        let ids: Vec<_> = error.into_iter().chain(help).collect();
+        (!ids.is_empty()).then(|| ids.join(" "))
+    }
+
+    fn invalid(&self) -> Option<&'static str> {
+        self.error.map(|_| "true")
+    }
+
     /// The label, the field, and what's under it
     fn group(&self, input: Markup) -> Markup {
         let id = self.id();
@@ -76,10 +89,10 @@ impl<'a> Field<'a> {
                 label class="font-medium text-gray-700" for=(id) { (self.label) }
                 (input)
                 @if let Some(error) = self.error {
-                    div class="text-red-500 text-xs italic" { (error) }
+                    div class="text-red-500 text-xs italic" id={ (id) "_error" } { (error) }
                 }
                 @if let Some(help) = self.help {
-                    p class="text-gray-600 text-xs italic" { (help) }
+                    p class="text-gray-600 text-xs italic" id={ (id) "_help" } { (help) }
                 }
             }
         }
@@ -96,14 +109,16 @@ impl<'a> Field<'a> {
     fn input(&self, kind: &str) -> Markup {
         self.group(html! {
             input type=(kind) name=(self.name) id=(self.id()) value=(self.value)
-                required[self.required] autofocus[self.autofocus] class=(self.class());
+                required[self.required] autofocus[self.autofocus] class=(self.class())
+                aria-invalid=[self.invalid()] aria-describedby=[self.described_by()];
         })
     }
 
     pub fn textarea(&self) -> Markup {
         self.group(html! {
             textarea name=(self.name) id=(self.id()) required[self.required]
-                autofocus[self.autofocus] class=(self.class()) { (self.value) }
+                autofocus[self.autofocus] class=(self.class())
+                aria-invalid=[self.invalid()] aria-describedby=[self.described_by()] { (self.value) }
         })
     }
 
@@ -113,7 +128,8 @@ impl<'a> Field<'a> {
         let chosen = options.iter().any(|(value, _)| value == self.value);
         self.group(html! {
             select name=(self.name) id=(self.id()) required[self.required]
-                autofocus[self.autofocus] class=(self.class()) {
+                autofocus[self.autofocus] class=(self.class())
+                aria-invalid=[self.invalid()] aria-describedby=[self.described_by()] {
                 @if !chosen {
                     option value="" selected disabled { "Please select" }
                 }
@@ -134,13 +150,13 @@ impl<'a> Field<'a> {
                     div class="flex flex-row space-x-2" {
                         div {
                             input type="checkbox" name=(self.name) class="form-check-input" id=(id)
-                                checked[self.value == "on"];
+                                checked[self.value == "on"] aria-describedby=[self.described_by()];
                             input type="hidden" name=(self.name) value="off";
                         }
                         div class="flex flex-col" {
                             label class="font-medium text-gray-700 form-check-label" for=(id) { (self.label) }
                             @if let Some(help) = self.help {
-                                p class="text-gray-600 text-xs italic" { (help) }
+                                p class="text-gray-600 text-xs italic" id={ (id) "_help" } { (help) }
                             }
                         }
                     }

@@ -303,7 +303,8 @@ fn list_page(state: &AppState, view: &ListView) -> Markup {
                                         (date_time(at))
                                     } @else if view.can_manage {
                                         form method="POST" action={ "/admin/UpdateMarkPaidOrder?orderId=" (order.id) } {
-                                            input type="submit" class="btn-small" value="Mark as paid";
+                                            input type="submit" class="btn-small" value="Mark as paid"
+                                                aria-label={ "Mark as paid: " (db::words(&[&order.first_name, &order.last_name])) };
                                         }
                                     }
                                 }
@@ -749,9 +750,10 @@ struct NewOrder<'a> {
     no_products_selected: bool,
 }
 
-/// The public order form in the admin's layout, sent to the admin
+/// The public order form in the admin's layout, sent to the admin. It's in
+/// the site's language, the admin in English.
 fn new_order_page(state: &AppState, order: &NewOrder) -> Markup {
-    order_form(
+    let form = order_form(
         &state.site,
         &OrderForm {
             action: "/admin/CreateOrder",
@@ -763,7 +765,8 @@ fn new_order_page(state: &AppState, order: &NewOrder) -> Markup {
             unavailable: &[],
             no_products_selected: order.no_products_selected,
         },
-    )
+    );
+    html! { div lang=(state.site.locale.code()) { (form) } }
 }
 
 /// The open points the user may take an order for; None for a deliverer

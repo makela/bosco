@@ -199,9 +199,15 @@ async fn public_site(state: &AppState) -> Site {
 
 /// A page in the layout, with the notice the previous request left, which
 /// it then clears
-fn page(site: &Site, headers: &HeaderMap, status: StatusCode, content: &Markup) -> Response {
+fn page(
+    site: &Site,
+    headers: &HeaderMap,
+    status: StatusCode,
+    title: Option<Text>,
+    content: &Markup,
+) -> Response {
     let flash = Flash::from_headers(headers);
-    let mut response = (status, views::layout(site, flash, content)).into_response();
+    let mut response = (status, views::layout(site, flash, title, content)).into_response();
     if flash.is_some() {
         response.headers_mut().append(
             header::SET_COOKIE,
@@ -338,7 +344,7 @@ async fn index(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Result
     let site = public_site(&state).await;
     let message = db::last_welcome_message(&state.db).await?;
     let content = views::index(&site, message.as_ref());
-    Ok(page(&site, &headers, StatusCode::OK, &content))
+    Ok(page(&site, &headers, StatusCode::OK, None, &content))
 }
 
 async fn ordering_open(state: &AppState) -> Result<bool> {
@@ -367,7 +373,13 @@ async fn new_order(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Re
             no_products_selected: false,
         },
     );
-    Ok(page(&site, &headers, StatusCode::OK, &content))
+    Ok(page(
+        &site,
+        &headers,
+        StatusCode::OK,
+        Some(Text::OrderForm),
+        &content,
+    ))
 }
 
 /// Saves the order and shows its invoice. If any of the products ordered
@@ -433,7 +445,13 @@ async fn create_order(
                 no_products_selected,
             },
         );
-        return Ok(page(&site, &headers, StatusCode::OK, &content));
+        return Ok(page(
+            &site,
+            &headers,
+            StatusCode::OK,
+            Some(Text::OrderForm),
+            &content,
+        ));
     }
     let order_id = db::create_order(&state.db, &form.customer, &lines, pickup.chosen, true).await?;
     Ok(redirect_with(
@@ -465,13 +483,25 @@ async fn show_order(
         db::payment_instruction(&state.db).await?
     };
     let content = views::invoice(&site, &invoice, instruction.as_deref());
-    Ok(page(&site, &headers, StatusCode::OK, &content))
+    Ok(page(
+        &site,
+        &headers,
+        StatusCode::OK,
+        Some(Text::Invoice),
+        &content,
+    ))
 }
 
 async fn new_email(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let site = public_site(&state).await;
     let content = views::subscribe_form(&site, &CustomerForm::default());
-    page(&site, &headers, StatusCode::OK, &content)
+    page(
+        &site,
+        &headers,
+        StatusCode::OK,
+        Some(Text::SubscribeToNewsLetter),
+        &content,
+    )
 }
 
 async fn create_email(
@@ -494,7 +524,13 @@ async fn create_email(
     form.customer.newsletter = true;
     if !form.errors.is_empty() {
         let content = views::subscribe_form(&site, &form);
-        return Ok(page(&site, &headers, StatusCode::OK, &content));
+        return Ok(page(
+            &site,
+            &headers,
+            StatusCode::OK,
+            Some(Text::SubscribeToNewsLetter),
+            &content,
+        ));
     }
     db::create_subscriber(&state.db, &form.customer).await?;
     Ok(redirect_with(Flash::DetailsSaved, "/"))
@@ -515,13 +551,25 @@ async fn privacy_notice(
         Some((text, published_at)) => views::privacy_notice(&site, text, Some(*published_at)),
         None => views::privacy_notice(&site, privacy::default_text(site.locale), None),
     };
-    Ok(page(&site, &headers, StatusCode::OK, &content))
+    Ok(page(
+        &site,
+        &headers,
+        StatusCode::OK,
+        Some(Text::PrivacyNotice),
+        &content,
+    ))
 }
 
 async fn new_unsubscribe(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let site = public_site(&state).await;
     let content = views::unsubscribe_form(&site, "", None);
-    page(&site, &headers, StatusCode::OK, &content)
+    page(
+        &site,
+        &headers,
+        StatusCode::OK,
+        Some(Text::Unsubscribe),
+        &content,
+    )
 }
 
 /// Takes the email off the newsletter. The answer is the same whether it
@@ -538,7 +586,13 @@ async fn unsubscribe(
     let email = param(&params, "email").trim().to_string();
     if let Err(error) = validate::email(&email) {
         let content = views::unsubscribe_form(&site, &email, Some(error));
-        return Ok(page(&site, &headers, StatusCode::OK, &content));
+        return Ok(page(
+            &site,
+            &headers,
+            StatusCode::OK,
+            Some(Text::Unsubscribe),
+            &content,
+        ));
     }
     let count = db::unsubscribe(&state.db, &email).await?;
     tracing::info!("unsubscribed {count} customers from the newsletter");
@@ -548,7 +602,13 @@ async fn unsubscribe(
 pub(crate) async fn not_found(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let site = public_site(&state).await;
     let content = views::not_found(&site);
-    page(&site, &headers, StatusCode::NOT_FOUND, &content)
+    page(
+        &site,
+        &headers,
+        StatusCode::NOT_FOUND,
+        Some(Text::PageNotFoundTitle),
+        &content,
+    )
 }
 
 /// A static file (`static_files.rs`), or else not found

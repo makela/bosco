@@ -19,12 +19,14 @@ pub const HONEYPOT: &str = "contact_me_by_fax_only";
 pub const DEMO_PAYMENT_DETAILS: &str =
     "Bosco Falconeria (demo)\n\nIBAN FI00 0000 0000 0000 00\n\nBIC DEMOFIHH";
 
-pub fn layout(site: &Site, flash: Option<Flash>, content: &Markup) -> Markup {
+/// A public page. `title` is the page's own, before the site's in the
+/// browser's; the front page has only the site's.
+pub fn layout(site: &Site, flash: Option<Flash>, title: Option<Text>, content: &Markup) -> Markup {
     let t = |text: Text| text.text(site.locale);
-    let title = if site.demo {
-        format!("[Demo] {}", t(Text::SiteTitle))
-    } else {
-        t(Text::SiteTitle).to_string()
+    let demo = if site.demo { "[Demo] " } else { "" };
+    let title = match title {
+        Some(title) => format!("{demo}{} – {}", t(title), t(Text::SiteTitle)),
+        None => format!("{demo}{}", t(Text::SiteTitle)),
     };
     html! {
         (DOCTYPE)
@@ -62,10 +64,12 @@ pub fn layout(site: &Site, flash: Option<Flash>, content: &Markup) -> Markup {
                     a href="http://www.boscofalconeria.it/" {
                         img src="/img/logo.jpg" alt="Bosco Falconeria logo";
                     }
-                    @if let Some(flash) = flash {
-                        (flash_message(site, flash))
+                    main {
+                        @if let Some(flash) = flash {
+                            (flash_message(site, flash))
+                        }
+                        (content)
                     }
-                    (content)
                     footer.site-footer {
                         span { "© 2022–" (chrono::Utc::now().format("%Y")) " Bosco Falconeria" }
                         @if site.privacy_link {
@@ -82,9 +86,9 @@ pub fn layout(site: &Site, flash: Option<Flash>, content: &Markup) -> Markup {
 fn flash_message(site: &Site, flash: Flash) -> Markup {
     let text = flash.text().text(site.locale);
     if flash.is_error() {
-        html! { div class="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded relative" { (text) } }
+        html! { div role="alert" class="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded relative" { (text) } }
     } else {
-        html! { div class="bg-green-100 border border-green-500 text-green-900 px-4 py-3 rounded relative" { (text) } }
+        html! { div role="status" class="bg-green-100 border border-green-500 text-green-900 px-4 py-3 rounded relative" { (text) } }
     }
 }
 
@@ -284,13 +288,16 @@ pub struct OrderForm<'a> {
     pub no_products_selected: bool,
 }
 
+/// What has to be fixed in a form sent has `autofocus`: the form is long, and
+/// without it the page would open at its top, the reason out of sight. Of
+/// several, browsers go to the first.
 pub fn order_form(site: &Site, order: &OrderForm) -> Markup {
     let t = |text: Text| text.text(site.locale);
     html! {
         h1 { (t(Text::OrderForm)) }
         form method="POST" action=(order.action) {
             @if !order.unavailable.is_empty() {
-                div.unavailable-notice role="alert" {
+                div.unavailable-notice role="alert" tabindex="-1" autofocus {
                     p { (t(Text::NoLongerAvailable)) }
                     ul {
                         @for product in order.unavailable {
@@ -301,14 +308,15 @@ pub fn order_form(site: &Site, order: &OrderForm) -> Markup {
                 }
             }
             @if order.no_products_selected {
-                div.unavailable-notice role="alert" {
+                div.unavailable-notice role="alert" tabindex="-1" autofocus {
                     p { (t(Text::NoProductsSelected)) }
                 }
             }
             div class="flex flex-wrap" {
                 @for producer in order.producers {
-                    fieldset {
-                        h2 { (producer.name) }
+                    @let heading = format!("producer-{}", producer.id);
+                    fieldset aria-labelledby=(heading) {
+                        h2 id=(heading) { (producer.name) }
                         p { (markdown(&producer.description)) }
                         div.products {
                             @for product in order.products.iter().filter(|p| p.producer_id == producer.id) {
@@ -347,7 +355,7 @@ fn pickup_field(site: &Site, pickup: &Pickup) -> Markup {
     };
     let error = html! {
         @if let Some(error) = pickup.error {
-            div.invalid-feedback { (t(error)) }
+            div.invalid-feedback #pickup-error { (t(error)) }
         }
     };
     match pickup.open.as_slice() {
@@ -363,11 +371,14 @@ fn pickup_field(site: &Site, pickup: &Pickup) -> Markup {
             }
         },
         points => html! {
-            div.pickup-points #pickup-points role="radiogroup" aria-labelledby="pickup-title" {
+            div.pickup-points #pickup-points role="radiogroup" aria-labelledby="pickup-title"
+                aria-invalid=[pickup.error.map(|_| "true")]
+                aria-describedby=[pickup.error.map(|_| "pickup-error")] {
                 p.pickup-title #pickup-title { (t(Text::PickupPointQuestion)) }
-                @for point in points {
+                @for (i, point) in points.iter().enumerate() {
                     label.pickup-point {
                         input type="radio" name="pickupPoint" value=(point.id) required
+                            autofocus[i == 0 && pickup.error.is_some()]
                             checked[pickup.chosen == Some(point.id)];
                         span { span.pickup-name { (point.name) } (details(point)) }
                     }
@@ -382,19 +393,28 @@ fn pickup_field(site: &Site, pickup: &Pickup) -> Markup {
 /// quantity on the right; on wider screens in columns, see div.product in
 /// tailwind/app.css.
 fn product_row(site: &Site, product: &Product, quantity: Option<&i64>) -> Markup {
+    // Read out with the quantity's field, after its name
+    let price = format!("price-{}", product.id);
+    let about = format!("about-{}", product.id);
+    let described_by = if product.description.is_empty() {
+        price.clone()
+    } else {
+        format!("{price} {about}")
+    };
     html! {
         div.product {
             span.product-name { (product.name) }
             span.product-details {
                 span.product-package { (product.package) }
-                span.product-price { (money(site.locale, i64::from(product.price))) }
+                span.product-price id=(price) { (money(site.locale, i64::from(product.price))) }
             }
             span.product-quantity {
                 input type="number" min="0" max=(crate::MAX_QUANTITY) name=(product.id)
-                    value=(quantity.map(i64::to_string).unwrap_or_default()) aria-label=(format!("{}, {}", product.name, product.package));
+                    value=(quantity.map(i64::to_string).unwrap_or_default()) aria-label=(format!("{}, {}", product.name, product.package))
+                    aria-describedby=(described_by);
                 " " (Text::Pieces.text(site.locale))
             }
-            span.product-description { (product.description) }
+            span.product-description id=(about) { (product.description) }
         }
     }
 }
@@ -420,17 +440,27 @@ pub fn customer_field(
         "postalCode" => &c.postal_code,
         _ => &c.city,
     };
+    // A phone's keyboard for what's written in the field
+    let keyboard = match name {
+        "email" => Some("email"),
+        "phone" => Some("tel"),
+        "postalCode" => Some("numeric"),
+        _ => None,
+    };
     let error = form.errors.get(name);
     let id = format!("customer_{name}");
+    let error_id = format!("{id}_error");
     html! {
         div class="flex flex-col my-6 space-y-2" id=(format!("form-group-{id}")) {
             label class="font-medium text-gray-700 " for=(id) { (label.text(site.locale)) }
             input type="text" name=(name) id=(id)
                 required[!matches!(name, "lastName" | "billingName")]
-                autocomplete=(autocomplete) value=(value)
-                class=(field_class(error.is_some()));
+                inputmode=[keyboard] autocomplete=(autocomplete) value=(value)
+                class=(field_class(error.is_some()))
+                aria-invalid=[error.map(|_| "true")] aria-describedby=[error.map(|_| &error_id)]
+                autofocus[error.is_some()];
             @if let Some(error) = error {
-                div.invalid-feedback { (error.text(site.locale)) }
+                div.invalid-feedback id=(error_id) { (error.text(site.locale)) }
             }
         }
     }
@@ -459,21 +489,12 @@ fn honeypot_field(site: &Site) -> Markup {
 
 pub fn subscribe_form(site: &Site, form: &CustomerForm) -> Markup {
     let t = |text: Text| text.text(site.locale);
-    let error = form.errors.get("email");
     html! {
         h1 { (t(Text::SubscribeToNewsLetter)) }
         form method="POST" action="/CreateEmail" {
             (customer_field(site, form, "firstName", Text::FirstName, "given-name"))
             (customer_field(site, form, "lastName", Text::LastName, "family-name"))
-            div class="flex flex-col my-6 space-y-2" id="form-group-customer_email" {
-                label class="font-medium text-gray-700 " for="customer_email" { (t(Text::Email)) }
-                input type="text" name="email" id="customer_email" required
-                    value=(form.customer.email)
-                    class=(field_class(error.is_some()));
-                @if let Some(error) = error {
-                    div.invalid-feedback { (error.text(site.locale)) }
-                }
-            }
+            (customer_field(site, form, "email", Text::Email, "email"))
             (privacy_note(site))
             p.form-note { a href="/Unsubscribe" { (t(Text::Unsubscribe)) } }
             (honeypot_field(site))
@@ -521,9 +542,12 @@ pub fn unsubscribe_form(site: &Site, email: &str, error: Option<Text>) -> Markup
             div class="flex flex-col my-6 space-y-2" id="form-group-customer_email" {
                 label class="font-medium text-gray-700 " for="customer_email" { (t(Text::Email)) }
                 input type="email" name="email" id="customer_email" required autocomplete="email"
-                    value=(email) class=(field_class(error.is_some()));
+                    value=(email) class=(field_class(error.is_some()))
+                    aria-invalid=[error.map(|_| "true")]
+                    aria-describedby=[error.map(|_| "customer_email_error")]
+                    autofocus[error.is_some()];
                 @if let Some(error) = error {
-                    div.invalid-feedback { (error.text(site.locale)) }
+                    div.invalid-feedback #customer_email_error { (error.text(site.locale)) }
                 }
             }
             (honeypot_field(site))
@@ -554,7 +578,8 @@ pub fn invoice_rows(site: &Site, invoice: &Invoice) -> Markup {
             tr { td colspan="4" class="font-bold" { (producer.name) } }
             @for line in lines {
                 tr {
-                    td.normal { (line.product.name) " (" (line.product.package) ")" }
+                    // For the hyphens, in the admin too, which is in English
+                    td.normal lang=(site.locale.code()) { (line.product.name) " (" (line.product.package) ")" }
                     td { (line.quantity) }
                     td { "*" }
                     td { (money(site.locale, i64::from(line.unit_price))) }

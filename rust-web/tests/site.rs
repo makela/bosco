@@ -322,7 +322,7 @@ async fn order_form_lists_bosco_first_then_the_others(db: PgPool) -> TestResult 
     let app = site(db, false);
     let form = body(get(&app, "/NewOrder").await?).await?;
     let bosco = form.find("Bosco Falconeria").ok_or("no Bosco")?;
-    let quetzal = form.find("<h2>Quetzal</h2>").ok_or("no Quetzal")?;
+    let quetzal = form.find(">Quetzal</h2>").ok_or("no Quetzal")?;
     assert!(bosco < quetzal);
     assert!(!form.contains("Aaltonen"));
     // Products A to Z within a producer, each with its quantity field
@@ -487,6 +487,16 @@ async fn refuses_an_incomplete_address_and_keeps_what_was_filled_in(db: PgPool) 
         let form = body(response).await?;
         assert!(form.contains(message), "{field} {value:?}");
         assert!(form.contains("is-invalid"));
+        // The page opens at the field, which says what's wrong
+        assert!(
+            form.contains(&format!(
+                r#"aria-invalid="true" aria-describedby="customer_{field}_error" autofocus>"#
+            )),
+            "{form}"
+        );
+        assert_eq!(form.matches("autofocus").count(), 1, "{form}");
+        assert!(form.contains(&format!(r#"id="customer_{field}_error">{message}"#)));
+        assert!(form.contains("<title>Tilauslomake – Bosco Falconeria Öljytilaus</title>"));
         // The other details and the quantities stay
         assert!(form.contains(&format!(r#"value="{email}""#)));
         assert!(form.contains(&format!(r#"name="{}" value="2""#, catalog.oil)));

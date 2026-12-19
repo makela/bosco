@@ -70,7 +70,8 @@ pub async fn new(
         html! {
             div class="flex flex-col my-6 space-y-2" {
                 label class="font-medium text-gray-700" for=(name) { (label) }
-                input required type="password" id=(name) name=(name) autocomplete=(autocomplete);
+                input required type="password" id=(name) name=(name) autocomplete=(autocomplete)
+                    aria-describedby=[(name == "newPassword").then_some("password-help")];
             }
         }
     };
@@ -84,7 +85,7 @@ pub async fn new(
                 (field("oldPassword", "Old password", "current-password"))
                 (field("newPassword", "New password", "new-password"))
                 (field("confirmPassword", "Confirm new password", "new-password"))
-                p class="text-gray-600 text-xs italic" {
+                p #password-help class="text-gray-600 text-xs italic" {
                     "8 to 64 characters: letters a–z and A–Z, digits, spaces and punctuation."
                 }
                 (submit("Change password"))

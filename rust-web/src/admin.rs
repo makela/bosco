@@ -129,7 +129,7 @@ pub(crate) fn page(state: &AppState, mut session: Session, content: &Markup) -> 
     let asset = |path: &str| site.asset(path);
     let markup = html! {
         (DOCTYPE)
-        html lang="fi" {
+        html lang="en" {
             head {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width";
@@ -152,12 +152,12 @@ pub(crate) fn page(state: &AppState, mut session: Session, content: &Markup) -> 
                     }
                     div.demo-ribbon aria-hidden="true" { "DEMO" }
                 }
-                div class="container admin-container" {
+                main class="container admin-container" {
                     @if let Some(text) = success {
-                        div class="bg-green-100 border border-green-500 text-green-900 px-4 py-3 rounded relative" { (text) }
+                        div role="status" class="bg-green-100 border border-green-500 text-green-900 px-4 py-3 rounded relative" { (text) }
                     }
                     @if let Some(text) = error {
-                        div class="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded relative" { (text) }
+                        div role="alert" class="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded relative" { (text) }
                     }
                     (content)
                 }
@@ -189,10 +189,10 @@ fn login_form(demo: bool) -> Markup {
                         }
                         form method="POST" action="/admin/CreateSession" {
                             div.form-group {
-                                input name="email" value="" type="email" class="form-control" placeholder="Email" aria-label="Email" required autofocus;
+                                input name="email" value="" type="email" class="form-control" placeholder="Email" aria-label="Email" autocomplete="username" required autofocus;
                             }
                             div.form-group {
-                                input name="password" type="password" class="form-control" placeholder="Password" aria-label="Password";
+                                input name="password" type="password" class="form-control" placeholder="Password" aria-label="Password" autocomplete="current-password";
                             }
                             button type="submit" class="btn btn-primary btn-block" { "Login" }
                         }

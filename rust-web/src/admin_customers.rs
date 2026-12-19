@@ -346,9 +346,11 @@ fn form(state: &AppState, form: &CustomerForm, editing: Option<Uuid>) -> Markup 
                     input type="text" name=(name) id=(id) value=(value) required[required]
                         autofocus[name == "firstName"]
                         class={ "focus:ring-blue-500 focus:border-blue-500 block w-full border-gray-300 rounded-md"
-                                @if error.is_some() { " is-invalid" } };
+                                @if error.is_some() { " is-invalid" } }
+                        aria-invalid=[error.map(|_| "true")]
+                        aria-describedby=[error.map(|_| format!("{id}_error"))];
                     @if let Some(error) = error {
-                        div class="text-red-500 text-xs italic" { (error.text(state.site.locale)) }
+                        div class="text-red-500 text-xs italic" id={ (id) "_error" } lang=(state.site.locale.code()) { (error.text(state.site.locale)) }
                     }
                 }
             }
