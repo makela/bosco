@@ -702,7 +702,6 @@ async fn confirm(
         return Ok(go(&state, session, FLASH_ERROR, ALREADY_SENT, &show));
     }
     let readers = newsletters::recipient_count(&state.db, newsletter.audience()).await?;
-    let no_email = newsletters::orders_without_email(&state.db, newsletter.audience()).await?;
     let content = html! {
         (admin::breadcrumb(&[
             Crumb::link("Home", admin::WELCOME),
@@ -724,12 +723,6 @@ async fn confirm(
                 button class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded" type="submit" {
                     "Send to " (people(readers))
                 }
-            }
-        }
-        @if no_email > 0 {
-            p class="my-4 clear-both" {
-                strong { (no_email) @if no_email == 1 { " order has" } @else { " orders have" } " no email address" }
-                ", so tell them some other way: see the " a href="/admin/Orders" { "orders" } "."
             }
         }
         h1 class="mt-8 clear-both" { (newsletter.subject) }

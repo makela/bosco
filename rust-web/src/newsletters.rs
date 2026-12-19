@@ -226,21 +226,6 @@ pub async fn recipient_count(db: &PgPool, to: Audience) -> sqlx::Result<usize> {
     Ok(recipients_in(&mut conn, to).await?.len())
 }
 
-/// The orders of `to` without an email, taken in the admin: they need to be
-/// told some other way
-pub async fn orders_without_email(db: &PgPool, to: Audience) -> sqlx::Result<i64> {
-    let Audience::Orderers(point) = to else {
-        return Ok(0);
-    };
-    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT count(*) FROM {WAITING} AND trim(c.email) = ''"
-    )))
-    .bind(point)
-    .bind(false)
-    .fetch_one(db)
-    .await
-}
-
 /// The addresses as first written, each once
 fn each_once(emails: Vec<String>) -> Vec<String> {
     let mut seen = HashSet::new();

@@ -4121,7 +4121,7 @@ async fn a_letter_to_those_waiting_for_their_order(db: PgPool) -> TestResult {
     for (email, at, point, state) in [
         ("h@example.com", "2026-11-01 12:00+00", 0, ""),
         ("t@example.com", "2026-12-01 12:00+00", 1, ""),
-        // The same again, and one without an email
+        // The same again, and one erased since
         ("T@example.com", "2026-12-02 12:00+00", 1, ""),
         ("", "2026-12-03 12:00+00", 1, ""),
         ("got@example.com", "2026-12-01 12:00+00", 1, "delivered"),
@@ -4146,10 +4146,10 @@ async fn a_letter_to_those_waiting_for_their_order(db: PgPool) -> TestResult {
         .await?;
     }
     let turku = points[1].to_string();
-    for (to, count, no_email) in [
-        ("newsletter", "1 person", ""),
-        ("orders", "2 people", "1 order has"),
-        (&turku, "1 person", "1 order has"),
+    for (to, count) in [
+        ("newsletter", "1 person"),
+        ("orders", "2 people"),
+        (&turku, "1 person"),
     ] {
         let form = [("to", to), ("subject", "Toimitus"), ("text", "Hei")];
         send(&app, Method::POST, "/admin/CreateNewsletter", &boss, &form).await?;
@@ -4159,8 +4159,6 @@ async fn a_letter_to_those_waiting_for_their_order(db: PgPool) -> TestResult {
         );
         let page = text(send(&app, Method::GET, &uri, &boss, &[]).await?).await?;
         assert!(page.contains(&format!("Send to {count}")), "{to}: {page}");
-        assert_eq!(page.contains("no email address"), !no_email.is_empty());
-        assert!(page.contains(no_email), "{to}");
     }
     let id = newsletter(&db).await?;
     let uri = format!("/admin/ShowNewsletter?newsletterId={id}");

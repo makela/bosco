@@ -288,8 +288,7 @@ the welcome message, with pictures and a preview. Each is for one of these:
 - those waiting for their order, everywhere or at one pickup point, e.g. about
   the delivery day: whoever has an order that isn't cancelled or delivered,
   from the year of the newest order. They get it also when they aren't on the
-  newsletter, as it's about their order, and it has no unsubscribe link. The
-  page before sending tells how many orders have no email address.
+  newsletter, as it's about their order, and it has no unsubscribe link.
 
  A draft can be emailed to
 oneself as a test. Sending it makes an email for everyone it's for
