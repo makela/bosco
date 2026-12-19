@@ -301,6 +301,17 @@ let
           };
         };
 
+        newsletterPerHour = lib.mkOption {
+          type = lib.types.ints.positive;
+          default = 100;
+          example = 30;
+          description = ''
+            How many of a newsletter's emails are sent in an hour at most, an even
+            time apart. Keep it well under what the SMTP account allows, as the
+            order emails go through the same one.
+          '';
+        };
+
         smtp = {
           host = lib.mkOption {
             type = lib.types.nullOr lib.types.str;
@@ -570,8 +581,9 @@ let
           environment
           // {
             MAIL_FROM = instance.mail.from;
-            # The newsletter confirmations link to the site
+            # The newsletter's emails link to the site
             IHP_BASEURL = instance.baseUrl;
+            NEWSLETTER_PER_HOUR = toString instance.newsletterPerHour;
           }
           // lib.optionalAttrs (instance.mail.replyTo != null) {
             MAIL_REPLY_TO = instance.mail.replyTo;

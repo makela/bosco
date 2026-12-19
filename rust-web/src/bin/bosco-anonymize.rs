@@ -17,5 +17,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     let count = bosco_web::db::anonymize_due(&db).await?;
     println!("Anonymized {count} customers past the accounting period");
+    let emails = bosco_web::newsletters::purge(&db).await?;
+    println!("Deleted {emails} newsletter emails sent over a year ago");
     Ok(())
 }

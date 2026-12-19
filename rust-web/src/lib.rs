@@ -9,6 +9,7 @@
 pub mod admin;
 pub mod admin_customers;
 pub mod admin_forms;
+pub mod admin_newsletters;
 pub mod admin_orders;
 pub mod admin_packing;
 pub mod admin_password;
@@ -21,6 +22,7 @@ pub mod demo_data;
 pub mod dev_reload;
 pub mod l10n;
 pub mod mail;
+pub mod newsletters;
 pub mod password;
 pub mod permission;
 pub mod pictures;
@@ -659,6 +661,60 @@ async fn unsubscribe(
     Ok(redirect_with(Flash::Unsubscribed, "/"))
 }
 
+/// Where a newsletter email's unsubscribe link goes, with its code
+pub const LEAVE: &str = "/LeaveNewsletter";
+
+/// The page the link opens: leaving takes a press of its button, as mail
+/// services open the links in emails to check them
+async fn leave_page(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(query): Query<Params>,
+) -> Response {
+    let site = public_site(&state).await;
+    let code = query
+        .get("code")
+        .and_then(|code| Uuid::parse_str(code).ok());
+    let Some(code) = code else {
+        return Redirect::to("/Unsubscribe").into_response();
+    };
+    page(
+        &site,
+        &headers,
+        StatusCode::OK,
+        Some(Text::Unsubscribe),
+        &views::leave_form(&site, code),
+    )
+}
+
+/// Leaves the newsletter with an email's code: from the page's button, or
+/// from the mail program's own (RFC 8058), whose request has no cookie, may
+/// be of either form type and wants no redirect. The code of an email
+/// deleted since goes to the form that asks the address.
+async fn leave(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<Params>,
+    body: axum::body::Bytes,
+) -> Result<Response> {
+    let code = query
+        .get("code")
+        .and_then(|code| Uuid::parse_str(code).ok());
+    let left = match code {
+        Some(code) => newsletters::leave(&state.db, code).await?,
+        None => false,
+    };
+    if left {
+        tracing::info!("left the newsletter through an email's link");
+    }
+    let from_page = &body[..] == b"page=1";
+    Ok(match (from_page, left) {
+        (true, true) => redirect_with(Flash::Unsubscribed, "/"),
+        (true, false) => Redirect::to("/Unsubscribe").into_response(),
+        (false, true) => "Unsubscribed".into_response(),
+        (false, false) => (StatusCode::NOT_FOUND, "Unknown or expired link").into_response(),
+    })
+}
+
 pub(crate) async fn not_found(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let site = public_site(&state).await;
     let content = views::not_found(&site);
@@ -709,7 +765,10 @@ async fn same_site_writes(
         *request.method(),
         axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS
     );
-    if !reading && from_elsewhere(request.headers(), state.site.base_url.as_deref()) {
+    // A webmail's unsubscribe button may send from its own page. It needs no
+    // cookie: the code in the address is enough.
+    let leaving = request.uri().path() == LEAVE;
+    if !reading && !leaving && from_elsewhere(request.headers(), state.site.base_url.as_deref()) {
         tracing::warn!(path = %request.uri().path(), "Refused a request from another site");
         return (StatusCode::FORBIDDEN, "Forbidden: sent from another site").into_response();
     }
@@ -762,6 +821,7 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route("/NewEmail", get(new_email))
         .route("/CreateEmail", post(create_email))
         .route("/Unsubscribe", get(new_unsubscribe).post(unsubscribe))
+        .route(LEAVE, get(leave_page).post(leave))
         .route(
             "/ConfirmNewsletter",
             get(confirm_newsletter_page).post(confirm_newsletter),
@@ -968,7 +1028,7 @@ pub fn app(state: Arc<AppState>) -> Router {
     } else {
         router
     };
-    admin_texts::routes(router)
+    admin_texts::routes(admin_newsletters::routes(router))
         .fallback(static_or_not_found)
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),

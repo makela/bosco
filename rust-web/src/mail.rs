@@ -3,12 +3,13 @@
 //! order. Sent by the worker, see `worker.rs`.
 
 use lettre::Message;
+use lettre::message::header::{HeaderName, HeaderValue};
 use lettre::message::{Mailbox, MultiPart};
-use maud::{Markup, html};
+use maud::{Markup, PreEscaped, html};
 
 use crate::db::{Invoice, words};
 use crate::l10n::{Locale, Text};
-use crate::views::{markdown, money};
+use crate::views::{markdown, markdown_at, money};
 
 /// Who the emails are from, and where replies go: the instance's
 /// `MAIL_FROM` and `MAIL_REPLY_TO`, as the IHP app's (see nix/module.nix)
@@ -121,6 +122,70 @@ pub fn newsletter_confirmation(
             t(Text::NewsletterEmailIgnore)
         ))
         .map_err(|e| e.to_string())
+}
+
+/// A newsletter's email to one reader, with the link only theirs to leave the
+/// newsletter: at the end, and in the headers for the mail program's own
+/// button (RFC 2369 and 8058). Pictures are shown from the site.
+pub fn newsletter(
+    addresses: &Addresses,
+    locale: Locale,
+    site_url: &str,
+    email: &crate::newsletters::DueEmail,
+) -> Result<Message, String> {
+    let t = |text: Text| text.text(locale);
+    let base = site_url.trim_end_matches('/');
+    let link = format!("{base}{}?code={}", crate::LEAVE, email.id);
+    let to = Mailbox::new(
+        None,
+        email
+            .email
+            .trim()
+            .parse()
+            .map_err(|e| format!("not an address: {e}"))?,
+    );
+    let html = html! {
+        div style="max-width: 40em" {
+            (newsletter_text(base, &email.text))
+            hr style="margin-top: 2em";
+            p style="font-size: 14px; color: #595959" {
+                (t(Text::NewsletterReason)) " "
+                a href=(link) style="color: #595959" { (t(Text::Unsubscribe)) }
+            }
+        }
+    };
+    // The text as it was written, with the pictures' full addresses
+    let plain = format!(
+        "{}\n\n-- \n{}\n{}: {link}\n",
+        email.text.trim().replace("](/", &format!("]({base}/")),
+        t(Text::NewsletterReason),
+        t(Text::Unsubscribe),
+    );
+    let header =
+        |name, value: String| HeaderValue::new(HeaderName::new_from_ascii_str(name), value);
+    let mut message = Message::builder().from(addresses.from.clone());
+    if let Some(reply_to) = &addresses.reply_to {
+        message = message.reply_to(reply_to.clone());
+    }
+    message
+        .to(to)
+        .subject(&email.subject)
+        .message_id(None)
+        .raw_header(header("List-Unsubscribe", format!("<{link}>")))
+        .raw_header(header(
+            "List-Unsubscribe-Post",
+            "List-Unsubscribe=One-Click".to_string(),
+        ))
+        .multipart(MultiPart::alternative_plain_html(plain, html.into_string()))
+        .map_err(|e| e.to_string())
+}
+
+/// The newsletter's text for email programs: without the site's stylesheet,
+/// the pictures need to be told to fit. Only a picture can put `<img ` here,
+/// as `markdown` shows HTML as text.
+fn newsletter_text(base: &str, text: &str) -> Markup {
+    let html = markdown_at(base, text).into_string();
+    PreEscaped(html.replace("<img ", r#"<img style="max-width: 100%; height: auto" "#))
 }
 
 /// The IHP app's email, with inline styles as email programs want them

@@ -6,6 +6,8 @@
 //! - `APP_LOCALE`: fi, en or fr, the emails' language
 //! - `SEND_EMAILS`: 0 to only log the emails; 1 by default
 //! - `APP_DEMO`: 1 for a public demo, which mustn't send emails
+//! - `NEWSLETTER_PER_HOUR`: the newsletter's emails in an hour at most, 100
+//!   by default
 //! - `IHP_BASEURL`: the site's address, for the links in the newsletter
 //!   confirmations; `http://localhost:8003` (`just dev`) by default
 //! - `SMTP_HOST`: the SMTP server; without it, the local `sendmail`
@@ -21,7 +23,7 @@ use std::io::IsTerminal;
 use bosco_web::l10n::Locale;
 use bosco_web::mail::Addresses;
 use bosco_web::settings::{flag, setting};
-use bosco_web::worker::{Encryption, Mailer, Worker};
+use bosco_web::worker::{Encryption, Mailer, NEWSLETTERS_PER_HOUR, Worker};
 use sqlx::postgres::PgPoolOptions;
 use tokio::signal::unix::{SignalKind, signal};
 use tracing_subscriber::EnvFilter;
@@ -87,6 +89,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut worker = Worker::new(db, locale, mailer);
     worker.addresses = addresses;
+    worker.newsletters_per_hour = setting("NEWSLETTER_PER_HOUR", &NEWSLETTERS_PER_HOUR.to_string())
+        .parse()
+        .ok()
+        .filter(|&count| count > 0)
+        .ok_or("NEWSLETTER_PER_HOUR should be a number over 0")?;
     let site_url = setting("IHP_BASEURL", "");
     if !site_url.is_empty() {
         worker.site_url = site_url;

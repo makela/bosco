@@ -26,7 +26,8 @@ use uuid::Uuid;
 
 use crate::db;
 use crate::l10n::Locale;
-use crate::mail::{Addresses, newsletter_confirmation, order_mail};
+use crate::mail::{Addresses, newsletter, newsletter_confirmation, order_mail};
+use crate::newsletters;
 
 /// Tries of a job before it's left failed, IHP's default
 pub const MAX_ATTEMPTS: i32 = 10;
@@ -35,6 +36,8 @@ pub const RETRY_AFTER: i32 = 30;
 /// Seconds a job may stay running before it's taken as abandoned, IHP's
 /// default
 pub const STALE_AFTER: i32 = 600;
+/// The newsletter's pace unless the instance sets another
+pub const NEWSLETTERS_PER_HOUR: u32 = 100;
 /// How often to look for jobs without a notice, IHP's default
 const POLL: Duration = Duration::from_secs(60);
 const CHANNEL: &str = "job_available_email_order_jobs";
@@ -120,6 +123,10 @@ pub struct Worker {
     /// The site's address, for the newsletter confirmation links
     /// (`IHP_BASEURL`)
     pub site_url: String,
+    /// The newsletter's emails in an hour at most, so that the email provider
+    /// doesn't block the account, which sends the orders too
+    /// (`NEWSLETTER_PER_HOUR`)
+    pub newsletters_per_hour: u32,
 }
 
 /// What became of a job
@@ -141,6 +148,7 @@ impl Worker {
             addresses: Addresses::default(),
             id: Uuid::new_v4(),
             site_url: "http://localhost:8003".to_string(),
+            newsletters_per_hour: NEWSLETTERS_PER_HOUR,
         }
     }
 
@@ -285,6 +293,48 @@ impl Worker {
         Ok(true)
     }
 
+    /// Sends the next of a newsletter's emails, if one may go now; whether
+    /// there was one. A reader who left before their turn gets none.
+    pub async fn send_next_newsletter(&self) -> sqlx::Result<bool> {
+        let Some(email) = newsletters::next_email(&self.db, self.newsletters_per_hour).await?
+        else {
+            return Ok(false);
+        };
+        if !email.is_test && !newsletters::is_reader(&self.db, &email.email).await? {
+            newsletters::drop_email(&self.db, email.id).await?;
+            return Ok(true);
+        }
+        let sent = if let Mailer::Off = self.mailer {
+            tracing::info!("Emails are off for this instance: not sending a newsletter");
+            Ok(())
+        } else {
+            match newsletter(&self.addresses, self.locale, &self.site_url, &email) {
+                Ok(message) => self.mailer.send(message).await,
+                Err(error) => Err(error),
+            }
+        };
+        // The id is the link's code, so it isn't logged
+        match &sent {
+            Ok(()) => tracing::info!(test = email.is_test, "sent a newsletter's email"),
+            Err(error) => tracing::warn!("a newsletter's email failed: {error}"),
+        }
+        newsletters::tried(&self.db, email.id, sent.err().as_deref()).await?;
+        Ok(true)
+    }
+
+    /// When to look at the newsletters again: at their next email's time, or
+    /// with the next look for jobs
+    async fn newsletter_wait(&self) -> Duration {
+        match newsletters::next_in(&self.db, self.newsletters_per_hour).await {
+            Ok(Some(seconds)) => Duration::from_secs_f64(seconds.clamp(0.05, POLL.as_secs_f64())),
+            Ok(None) => POLL,
+            Err(error) => {
+                tracing::error!("looking for newsletters: {error}");
+                POLL
+            }
+        }
+    }
+
     /// Does every job that is due, and sends the sign-ups' confirmations
     async fn run_due(&self) {
         loop {
@@ -327,6 +377,20 @@ impl Worker {
         tokio::pin!(shutdown);
         loop {
             self.run_due().await;
+            // One at a time, so that an order's email never waits for more
+            // than one of them
+            let sent = match self.send_next_newsletter().await {
+                Ok(sent) => sent,
+                Err(error) => {
+                    tracing::error!("taking a newsletter's email: {error}");
+                    false
+                }
+            };
+            let wait = if sent {
+                Duration::ZERO
+            } else {
+                self.newsletter_wait().await
+            };
             tokio::select! {
                 () = &mut shutdown => return Ok(()),
                 notice = listener.recv() => {
@@ -336,6 +400,7 @@ impl Worker {
                     }
                 }
                 _ = poll.tick() => {}
+                () = tokio::time::sleep(wait) => {}
                 _ = stale.tick() => {
                     if let Err(error) = self.recover_stale().await {
                         tracing::error!("recovering stale jobs: {error}");

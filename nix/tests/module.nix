@@ -253,6 +253,7 @@ let
           SMTP_ENCRYPTION
           SMTP_USER
           SMTP_PASSWORD_FILE
+          NEWSLETTER_PER_HOUR
           ;
         inherit (services.bosco-fr-worker.serviceConfig) LoadCredential;
       };
@@ -263,6 +264,7 @@ let
         SMTP_ENCRYPTION = "starttls";
         SMTP_USER = "commande@example.fr";
         SMTP_PASSWORD_FILE = "%d/smtp-password";
+        NEWSLETTER_PER_HOUR = "100";
         LoadCredential = "smtp-password:/var/lib/secrets/bosco/smtp-password-fr";
       };
     };

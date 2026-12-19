@@ -270,7 +270,7 @@ fn form(state: &AppState, kind: TextKind, text: &Published, editing: bool) -> Ma
 
 /// Adding pictures to the text, and its preview: `static/admin.js` shows
 /// them and makes them work
-fn picture_tools() -> Markup {
+pub fn picture_tools() -> Markup {
     html! {
         div class="picture-tools js-pictures" data-address=(CREATE_PICTURE) hidden {
             button type="button" class="btn-small" { "Add pictures" }

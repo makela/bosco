@@ -29,6 +29,8 @@ pub enum Permission {
     /// closes ordering, the payment instructions on invoices and the
     /// privacy notice
     ManagePublishedTexts,
+    /// Write newsletters and send them to everyone who gets them
+    SendNewsletters,
     /// Products, producers, pickup points, customers and the shop's texts
     ManageShop,
 }
@@ -42,6 +44,7 @@ const PROMOTER: &[Permission] = &[
     SeeOrderedProducts,
     EditShopTexts,
     ManagePublishedTexts,
+    SendNewsletters,
 ];
 
 impl Roles {

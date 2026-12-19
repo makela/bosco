@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use bosco_web::db::{self, NewCustomer, Product};
 use bosco_web::l10n::Locale;
+use bosco_web::newsletters;
 use bosco_web::worker::{MAX_ATTEMPTS, Mailer, Outcome, Worker};
 use lettre::transport::stub::AsyncStubTransport;
 use sqlx::PgPool;
@@ -331,5 +332,210 @@ async fn a_new_order_wakes_the_worker(db: PgPool) -> TestResult {
 
     stop.send(()).map_err(|()| "stopped already")?;
     running.await??;
+    Ok(())
+}
+
+/// A newsletter on its way to these readers
+async fn newsletter(db: &PgPool, emails: &[&str]) -> Result<Uuid, Box<dyn std::error::Error>> {
+    let user: Uuid = sqlx::query_scalar(
+        "INSERT INTO users (email, password_hash) VALUES ('boss@example.com', 'x') RETURNING id",
+    )
+    .fetch_one(db)
+    .await?;
+    for email in emails {
+        sqlx::query("INSERT INTO customers (email, phone, subscribed_at) VALUES ($1, '', NOW())")
+            .bind(email)
+            .execute(db)
+            .await?;
+    }
+    let text = "Oliivit **kypsyvat**\n\n![Puu](/pictures/1.jpg)";
+    let id = newsletters::create(db, "Sadonkorjuu", text).await?;
+    let draft = newsletters::find(db, id).await?.ok_or("no draft")?;
+    let count = newsletters::start(db, id, user, draft.last_modified_at).await?;
+    assert_eq!(count, Some(emails.len()));
+    Ok(id)
+}
+
+/// As if this many minutes had gone since the emails were tried
+async fn minutes_later(db: &PgPool, minutes: i32) -> sqlx::Result<()> {
+    sqlx::query("UPDATE newsletter_emails SET tried_at = tried_at - make_interval(mins => $1)")
+        .bind(minutes)
+        .execute(db)
+        .await
+        .map(drop)
+}
+
+#[sqlx::test(migrations = false)]
+async fn each_reader_gets_the_newsletter_with_their_own_link(db: PgPool) -> TestResult {
+    shop(&db).await?;
+    let id = newsletter(&db, &["a@example.com", "b@example.com"]).await?;
+    let stub = AsyncStubTransport::new_ok();
+    let mut sender = worker(&db, Mailer::Stub(stub.clone()));
+    sender.site_url = "https://tilaus.example.fi/".into();
+    sender.newsletters_per_hour = 60;
+
+    assert!(sender.send_next_newsletter().await?);
+    // The next a minute later, by another worker too
+    assert!(!sender.send_next_newsletter().await?, "too soon");
+    let wait = newsletters::next_in(&db, 60).await?.ok_or("none waits")?;
+    assert!((50.0..=60.0).contains(&wait), "{wait}");
+    // But a test goes at once
+    newsletters::queue_test(&db, id, "boss@example.com").await?;
+    assert_eq!(newsletters::next_in(&db, 60).await?, Some(0.0));
+    assert!(sender.send_next_newsletter().await?);
+    minutes_later(&db, 1).await?;
+    assert!(sender.send_next_newsletter().await?);
+    minutes_later(&db, 60).await?;
+    assert!(!sender.send_next_newsletter().await?, "all sent");
+    assert_eq!(newsletters::next_in(&db, 60).await?, None);
+
+    let sent = stub.messages().await;
+    let to: Vec<String> = sent.iter().map(|(e, _)| e.to()[0].to_string()).collect();
+    assert_eq!(to, ["a@example.com", "boss@example.com", "b@example.com"]);
+    let mut codes = Vec::new();
+    for (envelope, message) in &sent {
+        let code: Uuid = sqlx::query_scalar("SELECT id FROM newsletter_emails WHERE email = $1")
+            .bind(envelope.to()[0].to_string())
+            .fetch_one(&db)
+            .await?;
+        let link = format!("https://tilaus.example.fi/LeaveNewsletter?code={code}");
+        // Unfolded, as mail programs read the headers
+        let headers = message
+            .split("\r\n\r\n")
+            .next()
+            .unwrap_or_default()
+            .replace("\r\n ", " ")
+            .replace("  ", " ");
+        assert!(headers.contains("Subject: Sadonkorjuu"), "{headers}");
+        assert!(
+            headers.contains(&format!("List-Unsubscribe: <{link}>")),
+            "{headers}"
+        );
+        assert!(headers.contains("List-Unsubscribe-Post: List-Unsubscribe=One-Click"));
+        let body = message.replace("=\r\n", "").replace("=3D", "=");
+        assert!(body.contains(&format!("href=\"{link}\"")), "{body}");
+        assert!(body.contains(&format!("newsletter: {link}")), "{body}");
+        assert!(body.contains("<strong>kypsyvat</strong>"), "{body}");
+        assert!(
+            body.contains("src=\"https://tilaus.example.fi/pictures/1.jpg\""),
+            "{body}"
+        );
+        codes.push(code);
+    }
+    codes.dedup();
+    assert_eq!(codes.len(), 3);
+    Ok(())
+}
+
+#[sqlx::test(migrations = false)]
+async fn one_who_left_meanwhile_or_a_stop_gets_no_newsletter(db: PgPool) -> TestResult {
+    shop(&db).await?;
+    let id = newsletter(&db, &["a@example.com", "B@example.com", "c@example.com"]).await?;
+    db::unsubscribe(&db, "a@example.com").await?;
+    let stub = AsyncStubTransport::new_ok();
+    let sender = worker(&db, Mailer::Stub(stub.clone()));
+    assert!(sender.send_next_newsletter().await?);
+    assert!(stub.messages().await.is_empty(), "a left");
+    assert!(sender.send_next_newsletter().await?, "b without a wait");
+    assert_eq!(stub.messages().await.len(), 1);
+
+    newsletters::stop(&db, id).await?;
+    minutes_later(&db, 60).await?;
+    assert!(!sender.send_next_newsletter().await?, "stopped");
+    assert_eq!(newsletters::next_in(&db, 100).await?, None);
+    newsletters::resume(&db, id).await?;
+    assert!(sender.send_next_newsletter().await?);
+    let progress = newsletters::progress(&db, id).await?;
+    assert_eq!(
+        (progress.sent, progress.waiting, progress.failed),
+        (2, 0, 0)
+    );
+    Ok(())
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_failed_newsletter_email_waits_and_the_others_go_first(db: PgPool) -> TestResult {
+    shop(&db).await?;
+    let id = newsletter(&db, &["a@example.com", "b@example.com"]).await?;
+    let failing = worker(&db, Mailer::Stub(AsyncStubTransport::new_error()));
+    assert!(failing.send_next_newsletter().await?);
+    minutes_later(&db, 1).await?;
+    let stub = AsyncStubTransport::new_ok();
+    let working = worker(&db, Mailer::Stub(stub.clone()));
+    assert!(working.send_next_newsletter().await?);
+    assert_eq!(
+        stub.messages().await[0].0.to()[0].to_string(),
+        "b@example.com"
+    );
+    minutes_later(&db, 5).await?;
+    assert!(!failing.send_next_newsletter().await?, "15 minutes apart");
+    for _ in 1..newsletters::MAX_ATTEMPTS {
+        minutes_later(&db, 15).await?;
+        assert!(failing.send_next_newsletter().await?);
+    }
+    minutes_later(&db, 15).await?;
+    assert!(!failing.send_next_newsletter().await?, "given up");
+    assert_eq!(newsletters::progress(&db, id).await?.failed, 1);
+    let failures = newsletters::failures(&db, id).await?;
+    assert_eq!(failures[0].email, "a@example.com");
+    assert_eq!(failures[0].last_error.as_deref(), Some("stub error"));
+    newsletters::retry_failed(&db, id).await?;
+    assert!(working.send_next_newsletter().await?);
+    let progress = newsletters::progress(&db, id).await?;
+    assert_eq!((progress.sent, progress.failed), (2, 0));
+    Ok(())
+}
+
+/// The worker itself: woken by the order and the newsletter, the order first
+#[sqlx::test(migrations = false)]
+async fn the_running_worker_sends_orders_before_the_newsletter(db: PgPool) -> TestResult {
+    let product = shop(&db).await?;
+    newsletter(&db, &["a@example.com", "b@example.com"]).await?;
+    order(&db, &product).await?;
+    let stub = AsyncStubTransport::new_ok();
+    let mut sender = worker(&db, Mailer::Stub(stub.clone()));
+    sender.newsletters_per_hour = 36_000; // ten a second
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let running = tokio::spawn(sender.run(async {
+        let _ = stopped.await;
+    }));
+    for _ in 0..200 {
+        if stub.messages().await.len() == 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let _ = stop.send(());
+    running.await??;
+    let sent = stub.messages().await;
+    let to: Vec<String> = sent.iter().map(|(e, _)| e.to()[0].to_string()).collect();
+    assert_eq!(to, ["anna@example.com", "a@example.com", "b@example.com"]);
+    Ok(())
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_year_later_only_the_newsletters_numbers_are_left(db: PgPool) -> TestResult {
+    shop(&db).await?;
+    let id = newsletter(&db, &["a@example.com", "b@example.com"]).await?;
+    let sender = worker(&db, Mailer::Stub(AsyncStubTransport::new_ok()));
+    assert!(sender.send_next_newsletter().await?);
+    let code: Uuid =
+        sqlx::query_scalar("SELECT id FROM newsletter_emails WHERE sent_at IS NOT NULL")
+            .fetch_one(&db)
+            .await?;
+    assert!(newsletters::leave(&db, code).await?);
+    assert_eq!(newsletters::purge(&db).await?, 0);
+    newsletters::stop(&db, id).await?;
+    sqlx::query("UPDATE newsletter_emails SET created_at = NOW() - interval '367 days'")
+        .execute(&db)
+        .await?;
+    assert_eq!(newsletters::purge(&db).await?, 2);
+    assert_eq!(newsletters::purge(&db).await?, 0);
+    let progress = newsletters::progress(&db, id).await?;
+    assert_eq!(
+        (progress.sent, progress.failed, progress.left_through),
+        (1, 1, 1)
+    );
+    assert!(!newsletters::leave(&db, code).await?, "the link is old");
     Ok(())
 }

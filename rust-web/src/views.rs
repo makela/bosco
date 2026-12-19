@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use maud::{DOCTYPE, Markup, PreEscaped, html};
-use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+use pulldown_cmark::{CowStr, Event, Parser, Tag, TagEnd};
 use uuid::Uuid;
 
 use crate::db::{Customer, Invoice, NewCustomer, PickupPoint, Producer, Product, WelcomeMessage};
@@ -99,13 +99,29 @@ fn flash_message(site: &Site, flash: Flash) -> Markup {
 /// such as `javascript:`, is left as its text. A paragraph of pictures only
 /// has a class, for those on successive lines to be side by side.
 pub fn markdown(text: &str) -> Markup {
+    markdown_at("", text)
+}
+
+/// As `markdown`, with the links and pictures that are on the site itself
+/// (`/pictures/…`) at its full address `base`, for emails
+pub fn markdown_at(base: &str, text: &str) -> Markup {
     // Whether each link or picture open is kept, for its end
     let mut kept = Vec::new();
     let mut events: Vec<Event> = Parser::new(text)
-        .filter_map(|event| match event {
+        .filter_map(|mut event| match event {
             Event::Html(html) | Event::InlineHtml(html) => Some(Event::Text(html)),
-            Event::Start(Tag::Link { ref dest_url, .. } | Tag::Image { ref dest_url, .. }) => {
+            Event::Start(
+                Tag::Link {
+                    ref mut dest_url, ..
+                }
+                | Tag::Image {
+                    ref mut dest_url, ..
+                },
+            ) => {
                 let safe = safe_address(dest_url);
+                if !base.is_empty() && dest_url.starts_with('/') && !dest_url.starts_with("//") {
+                    *dest_url = CowStr::from(format!("{base}{dest_url}"));
+                }
                 kept.push(safe);
                 safe.then_some(event)
             }
@@ -551,6 +567,20 @@ pub fn unsubscribe_form(site: &Site, email: &str, error: Option<Text>) -> Markup
                 }
             }
             (honeypot_field(site))
+            input type="submit" value=(t(Text::UnsubscribeButton));
+        }
+    }
+}
+
+/// The page of a newsletter email's unsubscribe link: one button, which takes
+/// the reader of the email with `code` off the newsletter
+pub fn leave_form(site: &Site, code: uuid::Uuid) -> Markup {
+    let t = |text: Text| text.text(site.locale);
+    html! {
+        h1 { (t(Text::Unsubscribe)) }
+        p { (t(Text::NewsletterLeaveHelp)) }
+        form method="POST" action={ (crate::LEAVE) "?code=" (code) } {
+            input type="hidden" name="page" value="1";
             input type="submit" value=(t(Text::UnsubscribeButton));
         }
     }

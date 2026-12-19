@@ -279,6 +279,30 @@ picture.
   instance's `nginxLocations`) lets a photo be 20 MB.
 - A demo takes no pictures.
 
+### Newsletter
+
+Admins and promoters write the newsletters in the admin (*Newsletters*), like
+the welcome message, with pictures and a preview. A draft can be emailed to
+oneself as a test. Sending it makes an email for every reader
+(`newsletter_emails`), each address once, and the worker sends them:
+
+- at most `newsletterPerHour` an hour (100 by default), an even time apart,
+  after any order emails. Keep it well under the SMTP account's limit, which
+  the orders share.
+- A reader who left before their turn gets none. A failed email is tried 5
+  times, 15 minutes apart, and then again if someone asks for it. If the
+  worker stops in the middle of one, that reader may get it twice.
+- The newsletter's page tells how many were sent, wait and failed, and why.
+  The sending can be stopped and continued. A sent newsletter can't be
+  changed, only copied into a new draft.
+
+Each email has its own link to `baseUrl`/LeaveNewsletter, whose page has a
+button to leave the newsletter. Its headers give the same address to the mail
+program's own button (RFC 8058). Nothing tells who opened the email.
+
+An address that isn't there may come back later as an email to `mail.from`,
+which the site doesn't see: take the address off on the customer's page.
+
 ### Customers' data
 
 The privacy notice keeps orders for 10 years from the end of the order's
@@ -288,7 +312,8 @@ the customer rows whose newest order (or, without orders, whose making) is
 older than that (`db::anonymize_due` in `rust-web/src/db.rs`): the phone,
 address and invoice name always, the name too unless they still get the
 newsletter, and the email too unless it's on the newsletter or the record
-that it left it. Those who left the newsletter without ever ordering keep
+that it left it. It also deletes the emails of the newsletters sent over a
+year ago, which tell who got which; the newsletters keep their numbers. Those who left the newsletter without ever ordering keep
 only the email at once (unsubscribing does it; the run catches earlier
 ones). Their orders' email jobs lose their errors. The orders and their
 amounts stay. Run it by hand with:
@@ -308,13 +333,13 @@ for news of products like those they bought.
 For someone who asks what we have of them, a customer's page has
 *Everything we have of them*: every saved copy of the details with their
 email (each order saves the customer again), with its newsletter status,
-and their orders with their products, totals, steps and emails. It
-downloads as a text file to send them.
+their orders with their products, totals, steps and emails, and the
+newsletters sent to them. It downloads as a text file to send them.
 
 For someone who asks to be erased sooner, a customer's page in the admin
 has *Erase their details*: it deletes their rows without orders (every row
 with their email) and clears the email and phone of those with orders,
-taking them off the newsletter. The names and address stay on the invoices
+taking them off the newsletter, and the newsletters' emails to them. The names and address stay on the invoices
 until the nightly clearing.
 
 ### Users and roles

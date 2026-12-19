@@ -1258,3 +1258,74 @@ async fn a_single_pickup_point_is_shown(db: PgPool) -> TestResult {
     assert!(invoice.contains(r#"<p id="pickup-point">Helsinki</p>"#));
     Ok(())
 }
+
+/// The link of a newsletter's email: its page takes a press of the button,
+/// and a mail program's own button leaves at once, also from another site
+#[sqlx::test(migrations = false)]
+async fn a_newsletter_emails_link_takes_its_reader_off(db: PgPool) -> TestResult {
+    schema(&db).await?;
+    let newsletter = bosco_web::newsletters::create(&db, "Sato", "![Puu](/pictures/1.jpg)").await?;
+    let mut codes = Vec::new();
+    for email in ["a@example.com", "b@example.com"] {
+        sqlx::query("INSERT INTO customers (email, phone, subscribed_at) VALUES ($1, '', NOW())")
+            .bind(email)
+            .execute(&db)
+            .await?;
+        let code: Uuid = sqlx::query_scalar(
+            "INSERT INTO newsletter_emails (newsletter_id, email) VALUES ($1, $2) RETURNING id",
+        )
+        .bind(newsletter)
+        .bind(email)
+        .fetch_one(&db)
+        .await?;
+        codes.push(format!("/LeaveNewsletter?code={code}"));
+    }
+    let app = site(db.clone(), false);
+    let readers = "SELECT count(*) FROM customers WHERE subscribed_at IS NOT NULL";
+
+    // Opening the link changes nothing, as mail services open links too
+    let page = body(get(&app, &codes[0]).await?).await?;
+    assert!(
+        page.contains(&format!(r#"action="{}""#, codes[0])),
+        "{page}"
+    );
+    assert!(!page.contains("a@example.com"));
+    assert_eq!(count(&db, readers).await?, 2);
+    let response = post(&app, &codes[0], &[("page", "1")]).await?;
+    assert_eq!(flash_cookie(&response), "flash=unsubscribed");
+    assert_eq!(count(&db, readers).await?, 1);
+
+    // RFC 8058's request, in both of its form types
+    for (kind, sent) in [
+        (
+            "application/x-www-form-urlencoded",
+            "List-Unsubscribe=One-Click",
+        ),
+        (
+            "multipart/form-data; boundary=x",
+            "--x\r\nContent-Disposition: form-data; name=\"List-Unsubscribe\"\r\n\r\nOne-Click\r\n--x--\r\n",
+        ),
+    ] {
+        let request = Request::builder()
+            .method("POST")
+            .uri(&codes[1])
+            .header("content-type", kind)
+            .header("sec-fetch-site", "cross-site")
+            .body(Body::from(sent))?;
+        let response = app.clone().oneshot(request).await?;
+        assert_eq!(response.status(), StatusCode::OK, "{kind}");
+    }
+    assert_eq!(count(&db, readers).await?, 0);
+
+    // Unknown codes go to the form that asks the address
+    for uri in ["/LeaveNewsletter", "/LeaveNewsletter?code=x"] {
+        let response = get(&app, uri).await?;
+        assert_eq!(response.headers()["location"], "/Unsubscribe", "{uri}");
+    }
+    let unknown = format!("/LeaveNewsletter?code={}", Uuid::nil());
+    let response = post(&app, &unknown, &[("page", "1")]).await?;
+    assert_eq!(response.headers()["location"], "/Unsubscribe");
+    let response = post(&app, &unknown, &[("List-Unsubscribe", "One-Click")]).await?;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    Ok(())
+}

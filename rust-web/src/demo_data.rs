@@ -521,6 +521,7 @@ pub async fn reset(db: &PgPool, fixtures: &str, seed: u64, now: Timestamp) -> sq
     // Children before parents, for the foreign keys
     for sql in [
         "DELETE FROM text_changes",
+        "DELETE FROM newsletters",
         "DELETE FROM email_order_jobs",
         "DELETE FROM ordered_products",
         "DELETE FROM orders",

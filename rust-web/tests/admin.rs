@@ -570,6 +570,7 @@ async fn the_welcome_page_shows_what_the_roles_allow(db: PgPool) -> TestResult {
         "/admin/Customers",
         "/admin/EmailsForDeliveryInfo",
         "/admin/EmailsForNewsLetter",
+        "/admin/Newsletters",
         "/admin/Orders",
         "/admin/PackingList",
         "/admin/PaymentInstructions",
@@ -593,6 +594,7 @@ async fn the_welcome_page_shows_what_the_roles_allow(db: PgPool) -> TestResult {
                 "/admin/OrderedProducts",
                 "/admin/EmailsForDeliveryInfo",
                 "/admin/EmailsForNewsLetter",
+                "/admin/Newsletters",
                 "/admin/Orders",
                 "/admin/PackingList",
                 "/admin/PaymentInstructions",
@@ -3822,5 +3824,199 @@ async fn pictures_go_a_day_after_their_last_use(db: PgPool) -> TestResult {
     a_day_passes().await?;
     assert_eq!(clean().await?, 1);
     assert!(left().await?.is_empty());
+    Ok(())
+}
+
+/// The newsletter written last
+async fn newsletter(db: &PgPool) -> sqlx::Result<Uuid> {
+    sqlx::query_scalar("SELECT id FROM newsletters ORDER BY created_at DESC LIMIT 1")
+        .fetch_one(db)
+        .await
+}
+
+async fn readers(db: &PgPool, emails: &[&str]) -> sqlx::Result<()> {
+    for email in emails {
+        sqlx::query(
+            "INSERT INTO customers (first_name, email, phone, subscribed_at)
+             VALUES ('Lukija', $1, '', NOW())",
+        )
+        .bind(email)
+        .execute(db)
+        .await?;
+    }
+    Ok(())
+}
+
+/// The hidden field of the page before sending
+fn seen(page: &str) -> &str {
+    page.split(r#"name="seen" value=""#)
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap_or_default()
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_newsletter_is_written_tested_and_sent_once(db: PgPool) -> TestResult {
+    admin(&db).await?;
+    let app = site(db.clone(), false);
+    let promoter = user_with(&db, "promo@example.com", (false, false, true)).await?;
+    // The same reader twice, as each order saves the customer again
+    readers(
+        &db,
+        &["anna@example.com", " Anna@Example.com", "b@example.com"],
+    )
+    .await?;
+    let get = |uri: String| {
+        let (app, promoter) = (app.clone(), promoter.clone());
+        async move { text(send(&app, Method::GET, &uri, &promoter, &[]).await?).await }
+    };
+    let post = |uri: String, form: Vec<(&'static str, String)>| {
+        let (app, promoter) = (app.clone(), promoter.clone());
+        async move {
+            let form: Vec<(&str, &str)> = form.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            send(&app, Method::POST, &uri, &promoter, &form).await
+        }
+    };
+    let draft = |subject: &str, text: &str| {
+        vec![("subject", subject.to_string()), ("text", text.to_string())]
+    };
+
+    // Both are needed, and what was written stays in the form
+    let refused = post("/admin/CreateNewsletter".into(), draft("", "Hei")).await?;
+    assert_eq!(refused.status(), StatusCode::OK);
+    let page = text(refused).await?;
+    assert!(page.contains("Write a subject") && page.contains(">Hei</textarea>"));
+    assert!(!page.contains("Write the text"));
+
+    post(
+        "/admin/CreateNewsletter".into(),
+        draft("Sato", "Oliivit+**kypsyvat**"),
+    )
+    .await?;
+    let id = newsletter(&db).await?;
+    let show = format!("/admin/ShowNewsletter?newsletterId={id}");
+    let page = get(show.clone()).await?;
+    assert!(page.contains("<strong>kypsyvat</strong>"), "{page}");
+    assert!(page.contains("Send a test to promo@example.com"));
+    assert!(
+        get("/admin/Newsletters".into())
+            .await?
+            .contains("has 2 readers")
+    );
+
+    post(format!("/admin/TestNewsletter?newsletterId={id}"), vec![]).await?;
+    let queued: Vec<(String, bool)> =
+        sqlx::query_as("SELECT email, is_test FROM newsletter_emails")
+            .fetch_all(&db)
+            .await?;
+    assert_eq!(queued, [("promo@example.com".to_string(), true)]);
+    assert!(get(show.clone()).await?.contains("waiting, reload"));
+
+    // What was changed after the last look isn't sent
+    let confirm = format!("/admin/SendNewsletter?newsletterId={id}");
+    let page = get(confirm.clone()).await?;
+    assert!(page.contains("Send to 2 readers"), "{page}");
+    let old = seen(&page).to_string();
+    post(
+        format!("/admin/UpdateNewsletter?newsletterId={id}"),
+        draft("Sato", "Uusi"),
+    )
+    .await?;
+    post(confirm.clone(), vec![("seen", old)]).await?;
+    let readers_queued = "SELECT count(*) FROM newsletter_emails WHERE NOT is_test";
+    let count: i64 = sqlx::query_scalar(readers_queued).fetch_one(&db).await?;
+    assert_eq!(count, 0);
+
+    let now = seen(&get(confirm.clone()).await?).to_string();
+    // Twice: the second does nothing
+    post(confirm.clone(), vec![("seen", now.clone())]).await?;
+    post(confirm.clone(), vec![("seen", now)]).await?;
+    let count: i64 = sqlx::query_scalar(readers_queued).fetch_one(&db).await?;
+    assert_eq!(count, 2);
+
+    // Sent, it stays as it is
+    post(
+        format!("/admin/UpdateNewsletter?newsletterId={id}"),
+        draft("Muu", "Muu"),
+    )
+    .await?;
+    let delete = format!("/admin/DeleteNewsletter?newsletterId={id}");
+    send(&app, Method::DELETE, &delete, &promoter, &[]).await?;
+    let kept: (String, String) = sqlx::query_as("SELECT subject, text FROM newsletters")
+        .fetch_one(&db)
+        .await?;
+    assert_eq!(kept, ("Sato".into(), "Uusi".into()));
+
+    post(format!("/admin/StopNewsletter?newsletterId={id}"), vec![]).await?;
+    let page = get(show.clone()).await?;
+    assert!(page.contains("Go on sending") && page.contains("Stopped"));
+    post(format!("/admin/ResumeNewsletter?newsletterId={id}"), vec![]).await?;
+    assert!(get(show).await?.contains("Stop sending"));
+    post(format!("/admin/CopyNewsletter?newsletterId={id}"), vec![]).await?;
+    let copy = newsletter(&db).await?;
+    assert_ne!(copy, id);
+    send(
+        &app,
+        Method::DELETE,
+        &format!("/admin/DeleteNewsletter?newsletterId={copy}"),
+        &promoter,
+        &[],
+    )
+    .await?;
+    assert_eq!(newsletter(&db).await?, id, "a draft can be deleted");
+    Ok(())
+}
+
+#[sqlx::test(migrations = false)]
+async fn newsletters_are_not_for_deliverers_nor_written_in_a_demo(db: PgPool) -> TestResult {
+    admin(&db).await?;
+    let driver = user_with(&db, "driver@example.com", (false, true, false)).await?;
+    let app = site(db.clone(), false);
+    for uri in ["/admin/Newsletters", "/admin/NewNewsletter"] {
+        let response = send(&app, Method::GET, uri, &driver, &[]).await?;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{uri}");
+    }
+    let boss = user_with(&db, "boss@example.com", (true, false, false)).await?;
+    let demo = site(db.clone(), true);
+    let response = send(
+        &demo,
+        Method::POST,
+        "/admin/CreateNewsletter",
+        &boss,
+        &[("subject", "Hei"), ("text", "Hei")],
+    )
+    .await?;
+    assert_eq!(location(&response), "/admin/Newsletters");
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM newsletters")
+        .fetch_one(&db)
+        .await?;
+    assert_eq!(count, 0);
+    Ok(())
+}
+
+/// The copy of someone's data tells the newsletters sent to them, and
+/// erasing them deletes those
+#[sqlx::test(migrations = false)]
+async fn newsletters_sent_to_a_customer_are_theirs_to_see_and_erase(db: PgPool) -> TestResult {
+    let boss = admin(&db).await?;
+    readers(&db, &["anna@example.com", "b@example.com"]).await?;
+    let id = bosco_web::newsletters::create(&db, "Sadonkorjuu", "Hei").await?;
+    let draft = bosco_web::newsletters::find(&db, id).await?.ok_or("none")?;
+    bosco_web::newsletters::start(&db, id, boss, draft.last_modified_at).await?;
+    let anna: Uuid =
+        sqlx::query_scalar("SELECT id FROM customers WHERE email = 'anna@example.com'")
+            .fetch_one(&db)
+            .await?;
+    let app = site(db.clone(), false);
+    let session = logged_in(&db, boss).await?;
+    let uri = format!("/admin/CustomerData?customerId={anna}");
+    let page = text(send(&app, Method::GET, &uri, &session, &[]).await?).await?;
+    assert!(page.contains("Newsletter: Sadonkorjuu"), "{page}");
+    let uri = format!("/admin/EraseCustomer?customerId={anna}");
+    send(&app, Method::POST, &uri, &session, &[]).await?;
+    let left: Vec<String> = sqlx::query_scalar("SELECT email FROM newsletter_emails")
+        .fetch_all(&db)
+        .await?;
+    assert_eq!(left, ["b@example.com"]);
     Ok(())
 }

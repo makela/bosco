@@ -46,6 +46,7 @@ Emme myy tietojasi emmekä anna niitä muiden markkinointiin.
 - Uutiskirje: kunnes perut sen. Perumisen jälkeen säilytämme merkinnän perumisesta, jottei uutiskirjettä lähetetä sinulle uudestaan.
 - Palvelimen varmuuskopiot, joilla sivusto palautetaan vikatilanteessa: enintään 3 kuukautta, joten poistetut tiedot häviävät niistäkin viimeistään silloin.
 - Vahvistamaton uutiskirjeen tilaus: viikon, sitten se poistetaan.
+- Tieto siitä, mitkä uutiskirjeet sinulle on lähetetty: vuoden lähetyksestä.
 
 ## Oikeutesi
 
@@ -86,6 +87,7 @@ We never sell your details or give them to others for their marketing.
 - Newsletter: until you unsubscribe. After that we keep a note that you left, so that it isn't sent to you again.
 - Backups of the server, for recovering from a failure: up to 3 months, so deleted details are gone from them by then too.
 - A newsletter sign-up not confirmed: a week, then it is deleted.
+- Which newsletters were sent to you: a year from the sending.
 
 ## Your rights
 
@@ -126,6 +128,7 @@ Nous ne vendons jamais vos données et ne les cédons à personne pour son marke
 - Newsletter : jusqu'à votre désabonnement. Nous gardons ensuite une trace de votre départ, pour ne plus vous l'envoyer.
 - Sauvegardes du serveur, pour le rétablir après une panne : 3 mois au plus, de sorte que les données supprimées en disparaissent aussi.
 - Inscription à la newsletter non confirmée : une semaine, puis elle est supprimée.
+- Les newsletters qui vous ont été envoyées : un an à compter de l'envoi.
 
 ## Vos droits
 

@@ -1484,7 +1484,7 @@ pub async fn newsletter_emails(db: &PgPool) -> sqlx::Result<Vec<String>> {
 
 /// An email as the lists compare them: trimmed and in lower case, in Rust,
 /// see `email_list`
-fn same_email(a: &str, b: &str) -> bool {
+pub(crate) fn same_email(a: &str, b: &str) -> bool {
     a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 
@@ -1498,7 +1498,10 @@ pub async fn unsubscribe(db: &PgPool, email: &str) -> sqlx::Result<u64> {
     Ok(count)
 }
 
-async fn unsubscribe_in(conn: &mut sqlx::PgConnection, email: &str) -> sqlx::Result<u64> {
+pub(crate) async fn unsubscribe_in(
+    conn: &mut sqlx::PgConnection,
+    email: &str,
+) -> sqlx::Result<u64> {
     let subscribed: Vec<(Uuid, String)> =
         sqlx::query_as("SELECT id, email FROM customers WHERE subscribed_at IS NOT NULL")
             .fetch_all(&mut *conn)
@@ -2021,6 +2024,11 @@ pub async fn erase_customer(db: &PgPool, id: Uuid) -> sqlx::Result<Erasure> {
     .execute(&mut *tx)
     .await?;
     let ids = same_person(&mut tx, id).await?;
+    let emails: Vec<String> = sqlx::query_scalar("SELECT email FROM customers WHERE id = ANY($1)")
+        .bind(&ids)
+        .fetch_all(&mut *tx)
+        .await?;
+    crate::newsletters::erase(&mut tx, &emails).await?;
     let (cleared, deleted) = erasure_in(&mut tx, &ids).await?;
     sqlx::query("DELETE FROM customers WHERE id = ANY($1)")
         .bind(&deleted)
@@ -2092,6 +2100,7 @@ impl PersonOrder {
 pub struct PersonData {
     pub records: Vec<CustomerRecord>,
     pub orders: Vec<PersonOrder>,
+    pub newsletters: Vec<crate::newsletters::SentTo>,
 }
 
 pub async fn person_data(db: &PgPool, id: Uuid) -> sqlx::Result<PersonData> {
@@ -2164,7 +2173,16 @@ pub async fn person_data(db: &PgPool, id: Uuid) -> sqlx::Result<PersonData> {
             emails,
         });
     }
-    Ok(PersonData { records, orders })
+    let emails: Vec<String> = records
+        .iter()
+        .map(|record| record.customer.email.clone())
+        .collect();
+    let newsletters = crate::newsletters::sent_to(&mut conn, &emails).await?;
+    Ok(PersonData {
+        records,
+        orders,
+        newsletters,
+    })
 }
 
 /// Saves a picture for the texts, unused until one has it
@@ -2193,6 +2211,7 @@ pub async fn delete_unused_pictures(db: &PgPool) -> sqlx::Result<u64> {
              UNION ALL SELECT text FROM payment_instructions
              UNION ALL SELECT text FROM privacy_notices
              UNION ALL SELECT description FROM producers
+             UNION ALL SELECT text FROM newsletters
          ), used AS (
              SELECT id FROM pictures WHERE EXISTS (
                  SELECT 1 FROM texts WHERE strpos(text, '/pictures/' || pictures.id) > 0

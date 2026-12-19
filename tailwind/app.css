@@ -225,9 +225,18 @@ a.btn-small.danger, button.btn-small.danger, input[type=submit].btn-small.danger
   @apply float-none m-0 ml-4;
 }
 
-/* An order's steps side by side */
+/* An order's or a newsletter's steps side by side, also those that are forms
+   of their own */
 .order-steps {
   @apply my-4 flex flex-wrap items-center gap-2 px-4;
+}
+
+.order-steps form {
+  @apply w-auto;
+}
+
+.order-steps form input[type=submit].btn-small {
+  @apply float-none;
 }
 
 /* The front page's order button and newsletter link in one row, lined up

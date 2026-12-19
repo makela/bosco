@@ -755,6 +755,28 @@ fn data_sections(locale: crate::l10n::Locale, data: &db::PersonData) -> Vec<Sect
         }
         sections.push((format!("Order {}", order.id), fields));
     }
+    for sent in &data.newsletters {
+        let mut fields = vec![
+            ("To", sent.email.clone()),
+            (
+                "Sent",
+                match (sent.sent_at, &sent.last_error) {
+                    (Some(at), _) => utc(at),
+                    (None, Some(error)) => format!("failed: {error}"),
+                    (None, None) => format!("not yet, waiting since {}", utc(sent.created_at)),
+                },
+            ),
+        ];
+        if let Some(at) = sent.left_at {
+            fields.push(("Left the newsletter through it", utc(at)));
+        }
+        let kind = if sent.is_test {
+            "Newsletter's test"
+        } else {
+            "Newsletter"
+        };
+        sections.push((format!("{kind}: {}", sent.subject), fields));
+    }
     sections
 }
 

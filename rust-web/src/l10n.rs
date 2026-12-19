@@ -99,6 +99,8 @@ pub enum Text {
     NewsletterEmailSubject,
     NewsletterEmailIntro,
     NewsletterEmailIgnore,
+    NewsletterLeaveHelp,
+    NewsletterReason,
 }
 
 impl Text {
@@ -353,6 +355,24 @@ impl Text {
             }
             (Text::NewsletterEmailIntro, Locale::Fr) => {
                 "Confirmez l'inscription à la newsletter de Bosco Falconeria avec ce lien dans la semaine\u{a0}:"
+            }
+            (Text::NewsletterLeaveHelp, Locale::Fi) => {
+                "Emme lähetä uutiskirjettä enää sinulle, kun painat nappia."
+            }
+            (Text::NewsletterLeaveHelp, Locale::En) => {
+                "Press the button, and we won't send you the newsletter any more."
+            }
+            (Text::NewsletterLeaveHelp, Locale::Fr) => {
+                "Appuyez sur le bouton et nous ne vous enverrons plus la newsletter."
+            }
+            (Text::NewsletterReason, Locale::Fi) => {
+                "Saat tämän viestin, koska olet Bosco Falconerian uutiskirjeen tilaaja."
+            }
+            (Text::NewsletterReason, Locale::En) => {
+                "You get this email because you are on Bosco Falconeria's newsletter."
+            }
+            (Text::NewsletterReason, Locale::Fr) => {
+                "Vous recevez cet e-mail car vous êtes inscrit à la newsletter de Bosco Falconeria."
             }
             (Text::NewsletterEmailIgnore, Locale::Fi) => {
                 "Jos et tilannut uutiskirjettä, voit jättää tämän viestin huomiotta: osoitettasi ei lisätä."
