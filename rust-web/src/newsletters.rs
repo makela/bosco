@@ -17,6 +17,35 @@ pub const MAX_ATTEMPTS: i32 = 5;
 /// Minutes between the tries
 pub const RETRY_MINUTES: i32 = 15;
 
+/// Who gets a letter
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Audience {
+    /// Everyone on the newsletter
+    Readers,
+    /// Those whose order waits for its delivery, at one pickup point or
+    /// anywhere. It's about their order, so they get it whether they are on
+    /// the newsletter or not, and it has no unsubscribe link.
+    Orderers(Option<Uuid>),
+}
+
+impl Audience {
+    fn new(to_orderers: bool, pickup_point_id: Option<Uuid>) -> Self {
+        if to_orderers {
+            Self::Orderers(pickup_point_id)
+        } else {
+            Self::Readers
+        }
+    }
+
+    /// The columns to_orderers and pickup_point_id
+    fn columns(self) -> (bool, Option<Uuid>) {
+        match self {
+            Self::Readers => (false, None),
+            Self::Orderers(point) => (true, point),
+        }
+    }
+}
+
 #[derive(Debug, Clone, FromRow)]
 pub struct Newsletter {
     pub id: Uuid,
@@ -27,9 +56,21 @@ pub struct Newsletter {
     /// When its sending was started; a draft until then
     pub sent_at: Option<Timestamp>,
     pub stopped_at: Option<Timestamp>,
+    to_orderers: bool,
+    pickup_point_id: Option<Uuid>,
+    /// The pickup point's name, when it's for one's orders
+    pub pickup_point: Option<String>,
 }
 
-const COLUMNS: &str = "id, subject, text, created_at, last_modified_at, sent_at, stopped_at";
+impl Newsletter {
+    pub fn audience(&self) -> Audience {
+        Audience::new(self.to_orderers, self.pickup_point_id)
+    }
+}
+
+const COLUMNS: &str = "id, subject, text, created_at, last_modified_at, sent_at, stopped_at,
+    to_orderers, pickup_point_id,
+    (SELECT name FROM pickup_points WHERE pickup_points.id = pickup_point_id) AS pickup_point";
 
 /// How the sending goes
 #[derive(Debug, Clone, Copy, PartialEq, Eq, FromRow)]
@@ -57,6 +98,14 @@ pub struct DueEmail {
     pub is_test: bool,
     pub subject: String,
     pub text: String,
+    to_orderers: bool,
+    pickup_point_id: Option<Uuid>,
+}
+
+impl DueEmail {
+    pub fn audience(&self) -> Audience {
+        Audience::new(self.to_orderers, self.pickup_point_id)
+    }
 }
 
 /// The newsletters: the drafts first, then the sent ones, newest first
@@ -78,23 +127,39 @@ pub async fn find(db: &PgPool, id: Uuid) -> sqlx::Result<Option<Newsletter>> {
 }
 
 /// A new draft
-pub async fn create(db: &PgPool, subject: &str, text: &str) -> sqlx::Result<Uuid> {
-    sqlx::query_scalar("INSERT INTO newsletters (subject, text) VALUES ($1, $2) RETURNING id")
-        .bind(subject)
-        .bind(text)
-        .fetch_one(db)
-        .await
+pub async fn create(db: &PgPool, to: Audience, subject: &str, text: &str) -> sqlx::Result<Uuid> {
+    let (to_orderers, point) = to.columns();
+    sqlx::query_scalar(
+        "INSERT INTO newsletters (subject, text, to_orderers, pickup_point_id)
+         VALUES ($1, $2, $3, $4) RETURNING id",
+    )
+    .bind(subject)
+    .bind(text)
+    .bind(to_orderers)
+    .bind(point)
+    .fetch_one(db)
+    .await
 }
 
 /// Changes a draft; false if it was sent meanwhile
-pub async fn update(db: &PgPool, id: Uuid, subject: &str, text: &str) -> sqlx::Result<bool> {
+pub async fn update(
+    db: &PgPool,
+    id: Uuid,
+    to: Audience,
+    subject: &str,
+    text: &str,
+) -> sqlx::Result<bool> {
+    let (to_orderers, point) = to.columns();
     let updated = sqlx::query(
-        "UPDATE newsletters SET subject = $2, text = $3, last_modified_at = NOW()
+        "UPDATE newsletters SET subject = $2, text = $3, to_orderers = $4, pickup_point_id = $5,
+             last_modified_at = NOW()
          WHERE id = $1 AND sent_at IS NULL",
     )
     .bind(id)
     .bind(subject)
     .bind(text)
+    .bind(to_orderers)
+    .bind(point)
     .execute(db)
     .await?;
     Ok(updated.rows_affected() == 1)
@@ -117,17 +182,73 @@ pub(crate) async fn readers_in(conn: &mut PgConnection) -> sqlx::Result<Vec<Stri
     )
     .fetch_all(conn)
     .await?;
+    Ok(each_once(emails))
+}
+
+/// The orders waiting for their delivery `o`, of the customers `c`, at the
+/// pickup point $1 or anywhere; and unless $2, only of the latest season: the
+/// year of the newest order, in UTC, as the admin counts the years. So in
+/// January a letter still goes to those who ordered in December, and an old
+/// order never marked as delivered doesn't count.
+const WAITING: &str = "orders o JOIN customers c ON c.id = o.customer_id
+    WHERE o.cancelled_at IS NULL AND o.delivered_at IS NULL
+      AND ($1::uuid IS NULL OR o.pickup_point_id = $1)
+      AND ($2 OR date_trunc('year', o.ordered_at AT TIME ZONE 'UTC') =
+          (SELECT date_trunc('year', max(ordered_at) AT TIME ZONE 'UTC')
+           FROM orders WHERE cancelled_at IS NULL))";
+
+async fn orderers_in(
+    conn: &mut PgConnection,
+    point: Option<Uuid>,
+    any_year: bool,
+) -> sqlx::Result<Vec<String>> {
+    let emails: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT c.email FROM {WAITING} ORDER BY o.ordered_at, o.id"
+    )))
+    .bind(point)
+    .bind(any_year)
+    .fetch_all(conn)
+    .await?;
+    Ok(each_once(emails))
+}
+
+/// The addresses a letter goes to now
+async fn recipients_in(conn: &mut PgConnection, to: Audience) -> sqlx::Result<Vec<String>> {
+    match to {
+        Audience::Readers => readers_in(conn).await,
+        Audience::Orderers(point) => orderers_in(conn, point, false).await,
+    }
+}
+
+/// How many get a letter sent now
+pub async fn recipient_count(db: &PgPool, to: Audience) -> sqlx::Result<usize> {
+    let mut conn = db.acquire().await?;
+    Ok(recipients_in(&mut conn, to).await?.len())
+}
+
+/// The orders of `to` without an email, taken in the admin: they need to be
+/// told some other way
+pub async fn orders_without_email(db: &PgPool, to: Audience) -> sqlx::Result<i64> {
+    let Audience::Orderers(point) = to else {
+        return Ok(0);
+    };
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT count(*) FROM {WAITING} AND trim(c.email) = ''"
+    )))
+    .bind(point)
+    .bind(false)
+    .fetch_one(db)
+    .await
+}
+
+/// The addresses as first written, each once
+fn each_once(emails: Vec<String>) -> Vec<String> {
     let mut seen = HashSet::new();
-    Ok(emails
+    emails
         .into_iter()
         .map(|email| email.trim().to_string())
         .filter(|email| !email.is_empty() && seen.insert(email.to_lowercase()))
-        .collect())
-}
-
-pub async fn reader_count(db: &PgPool) -> sqlx::Result<usize> {
-    let mut conn = db.acquire().await?;
-    Ok(readers_in(&mut conn).await?.len())
+        .collect()
 }
 
 /// Wakes the worker, as an order does
@@ -152,7 +273,7 @@ pub async fn queue_test(db: &PgPool, id: Uuid, email: &str) -> sqlx::Result<()> 
     tx.commit().await
 }
 
-/// Starts sending the draft: an email for each reader. The number of them,
+/// Starts sending the draft: an email for each of its recipients. The number of them,
 /// or None if it was sent already or changed after `seen`, the
 /// last_modified_at of what the sender looked at.
 pub async fn start(
@@ -162,19 +283,20 @@ pub async fn start(
     seen: Timestamp,
 ) -> sqlx::Result<Option<usize>> {
     let mut tx = db.begin().await?;
-    let started = sqlx::query(
+    let started: Option<(bool, Option<Uuid>)> = sqlx::query_as(
         "UPDATE newsletters SET sent_at = NOW(), sent_by = $2
-         WHERE id = $1 AND sent_at IS NULL AND last_modified_at = $3",
+         WHERE id = $1 AND sent_at IS NULL AND last_modified_at = $3
+         RETURNING to_orderers, pickup_point_id",
     )
     .bind(id)
     .bind(user)
     .bind(seen)
-    .execute(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?;
-    if started.rows_affected() == 0 {
+    let Some((to_orderers, point)) = started else {
         return Ok(None);
-    }
-    let readers = readers_in(&mut tx).await?;
+    };
+    let readers = recipients_in(&mut tx, Audience::new(to_orderers, point)).await?;
     sqlx::query(
         "INSERT INTO newsletter_emails (newsletter_id, email) SELECT $1, unnest($2::text[])",
     )
@@ -297,7 +419,8 @@ pub async fn next_email(db: &PgPool, per_hour: u32) -> sqlx::Result<Option<DueEm
              WHERE {PENDING} AND {RETRY_AT} <= NOW() AND (e.is_test OR {PACE_AT} <= NOW())
              ORDER BY e.is_test DESC, e.tried_at NULLS FIRST, e.created_at, lower(e.email)
              LIMIT 1 FOR UPDATE OF e SKIP LOCKED)
-         RETURNING newsletter_emails.id, email, is_test, subject, text"
+         RETURNING newsletter_emails.id, email, is_test, subject, text, to_orderers,
+                   pickup_point_id"
     )))
     .bind(MAX_ATTEMPTS)
     .bind(RETRY_MINUTES)
@@ -321,13 +444,16 @@ pub async fn next_in(db: &PgPool, per_hour: u32) -> sqlx::Result<Option<f64>> {
     .await
 }
 
-/// Whether the address still gets the newsletter
-pub async fn is_reader(db: &PgPool, email: &str) -> sqlx::Result<bool> {
+/// Whether the address still gets the letter: is on the newsletter, or has an
+/// order waiting. Of any year, as a new year's first order must not leave out
+/// those whose turn comes after it.
+pub async fn is_recipient(db: &PgPool, to: Audience, email: &str) -> sqlx::Result<bool> {
     let mut conn = db.acquire().await?;
-    Ok(readers_in(&mut conn)
-        .await?
-        .iter()
-        .any(|reader| db::same_email(reader, email)))
+    let now = match to {
+        Audience::Readers => readers_in(&mut conn).await?,
+        Audience::Orderers(point) => orderers_in(&mut conn, point, true).await?,
+    };
+    Ok(now.iter().any(|reader| db::same_email(reader, email)))
 }
 
 /// The email went (`error` None), or failed
@@ -406,6 +532,8 @@ pub async fn purge(db: &PgPool) -> sqlx::Result<u64> {
 pub struct SentTo {
     pub email: String,
     pub subject: String,
+    /// About their order, not the newsletter
+    pub to_orderers: bool,
     pub is_test: bool,
     pub created_at: Timestamp,
     pub sent_at: Option<Timestamp>,
@@ -416,7 +544,7 @@ pub struct SentTo {
 /// The emails to any of the addresses
 pub async fn sent_to(conn: &mut PgConnection, emails: &[String]) -> sqlx::Result<Vec<SentTo>> {
     let mut all: Vec<SentTo> = sqlx::query_as(
-        "SELECT email, subject, is_test, e.created_at, e.sent_at, left_at, last_error
+        "SELECT email, subject, to_orderers, is_test, e.created_at, e.sent_at, left_at, last_error
          FROM newsletter_emails e JOIN newsletters n ON n.id = newsletter_id
          ORDER BY e.created_at, e.id",
     )

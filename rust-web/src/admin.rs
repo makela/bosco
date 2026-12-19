@@ -377,7 +377,7 @@ const MENU: &[(Permission, &str, &str)] = &[
     ),
     (
         Permission::SendNewsletters,
-        "Newsletters",
+        "Letters",
         crate::admin_newsletters::LIST,
     ),
     (Permission::SeeOrders, "Orders", "/admin/Orders"),

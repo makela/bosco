@@ -3878,7 +3878,11 @@ async fn a_newsletter_is_written_tested_and_sent_once(db: PgPool) -> TestResult 
         }
     };
     let draft = |subject: &str, text: &str| {
-        vec![("subject", subject.to_string()), ("text", text.to_string())]
+        vec![
+            ("to", "newsletter".to_string()),
+            ("subject", subject.to_string()),
+            ("text", text.to_string()),
+        ]
     };
 
     // Both are needed, and what was written stays in the form
@@ -3886,7 +3890,11 @@ async fn a_newsletter_is_written_tested_and_sent_once(db: PgPool) -> TestResult 
     assert_eq!(refused.status(), StatusCode::OK);
     let page = text(refused).await?;
     assert!(page.contains("Write a subject") && page.contains(">Hei</textarea>"));
-    assert!(!page.contains("Write the text"));
+    assert!(!page.contains("Write the text") && !page.contains("Choose who gets it"));
+    let nobody = vec![("subject", "Sato".to_string()), ("text", "Hei".to_string())];
+    let page = text(post("/admin/CreateNewsletter".into(), nobody).await?).await?;
+    assert!(page.contains("Choose who gets it"), "{page}");
+    assert!(!page.contains(" checked"), "{page}");
 
     post(
         "/admin/CreateNewsletter".into(),
@@ -3901,7 +3909,7 @@ async fn a_newsletter_is_written_tested_and_sent_once(db: PgPool) -> TestResult 
     assert!(
         get("/admin/Newsletters".into())
             .await?
-            .contains("has 2 readers")
+            .contains("On the newsletter: 2 people")
     );
 
     post(format!("/admin/TestNewsletter?newsletterId={id}"), vec![]).await?;
@@ -3915,7 +3923,7 @@ async fn a_newsletter_is_written_tested_and_sent_once(db: PgPool) -> TestResult 
     // What was changed after the last look isn't sent
     let confirm = format!("/admin/SendNewsletter?newsletterId={id}");
     let page = get(confirm.clone()).await?;
-    assert!(page.contains("Send to 2 readers"), "{page}");
+    assert!(page.contains("Send to 2 people"), "{page}");
     let old = seen(&page).to_string();
     post(
         format!("/admin/UpdateNewsletter?newsletterId={id}"),
@@ -3994,7 +4002,13 @@ async fn newsletters_are_not_for_deliverers_nor_written_in_a_demo(db: PgPool) ->
 
     // Its examples can be looked at, but their buttons do nothing
     readers(&db, &["anna@example.com"]).await?;
-    let id = bosco_web::newsletters::create(&db, "Sato", "Hei").await?;
+    let id = bosco_web::newsletters::create(
+        &db,
+        bosco_web::newsletters::Audience::Readers,
+        "Sato",
+        "Hei",
+    )
+    .await?;
     let show = format!("/admin/ShowNewsletter?newsletterId={id}");
     for action in ["Show", "Email", "Send"] {
         let uri = format!("/admin/{action}Newsletter?newsletterId={id}");
@@ -4037,7 +4051,13 @@ async fn the_email_can_be_seen_before_sending(db: PgPool) -> TestResult {
     let app = site(db.clone(), false);
     let session = logged_in(&db, boss).await?;
     let written = "Hei **lukija** \"><script>alert(1)</script>";
-    let id = bosco_web::newsletters::create(&db, "Sato", written).await?;
+    let id = bosco_web::newsletters::create(
+        &db,
+        bosco_web::newsletters::Audience::Readers,
+        "Sato",
+        written,
+    )
+    .await?;
     let uri = format!("/admin/EmailNewsletter?newsletterId={id}");
     let page = text(send(&app, Method::GET, &uri, &session, &[]).await?).await?;
     assert!(page.contains(r#"sandbox="" srcdoc=""#), "{page}");
@@ -4053,7 +4073,13 @@ async fn the_email_can_be_seen_before_sending(db: PgPool) -> TestResult {
 async fn newsletters_sent_to_a_customer_are_theirs_to_see_and_erase(db: PgPool) -> TestResult {
     let boss = admin(&db).await?;
     readers(&db, &["anna@example.com", "b@example.com"]).await?;
-    let id = bosco_web::newsletters::create(&db, "Sadonkorjuu", "Hei").await?;
+    let id = bosco_web::newsletters::create(
+        &db,
+        bosco_web::newsletters::Audience::Readers,
+        "Sadonkorjuu",
+        "Hei",
+    )
+    .await?;
     let draft = bosco_web::newsletters::find(&db, id).await?.ok_or("none")?;
     bosco_web::newsletters::start(&db, id, boss, draft.last_modified_at).await?;
     let anna: Uuid =
@@ -4071,5 +4097,85 @@ async fn newsletters_sent_to_a_customer_are_theirs_to_see_and_erase(db: PgPool) 
         .fetch_all(&db)
         .await?;
     assert_eq!(left, ["b@example.com"]);
+    Ok(())
+}
+
+/// A letter about the orders goes to those still waiting, at the pickup
+/// point, whether they are on the newsletter or not
+#[sqlx::test(migrations = false)]
+async fn a_letter_to_those_waiting_for_their_order(db: PgPool) -> TestResult {
+    admin(&db).await?;
+    let app = site(db.clone(), false);
+    let boss = user_with(&db, "boss@example.com", (true, false, false)).await?;
+    readers(&db, &["lukija@example.com"]).await?;
+    let mut points = Vec::new();
+    for name in ["Helsinki", "Turku"] {
+        let id: Uuid = sqlx::query_scalar(
+            "INSERT INTO pickup_points (name, details) VALUES ($1, '') RETURNING id",
+        )
+        .bind(name)
+        .fetch_one(&db)
+        .await?;
+        points.push(id);
+    }
+    for (email, at, point, state) in [
+        ("h@example.com", "2026-11-01 12:00+00", 0, ""),
+        ("t@example.com", "2026-12-01 12:00+00", 1, ""),
+        // The same again, and one without an email
+        ("T@example.com", "2026-12-02 12:00+00", 1, ""),
+        ("", "2026-12-03 12:00+00", 1, ""),
+        ("got@example.com", "2026-12-01 12:00+00", 1, "delivered"),
+        ("no@example.com", "2026-12-01 12:00+00", 1, "cancelled"),
+        ("old@example.com", "2025-12-01 12:00+00", 1, ""),
+    ] {
+        let customer: Uuid =
+            sqlx::query_scalar("INSERT INTO customers (email, phone) VALUES ($1, '') RETURNING id")
+                .bind(email)
+                .fetch_one(&db)
+                .await?;
+        sqlx::query(
+            "INSERT INTO orders (customer_id, ordered_at, pickup_point_id, delivered_at, cancelled_at)
+             VALUES ($1, $2::timestamptz, $3, CASE WHEN $4 = 'delivered' THEN NOW() END,
+                     CASE WHEN $4 = 'cancelled' THEN NOW() END)",
+        )
+        .bind(customer)
+        .bind(at)
+        .bind(points[point])
+        .bind(state)
+        .execute(&db)
+        .await?;
+    }
+    let turku = points[1].to_string();
+    for (to, count, no_email) in [
+        ("newsletter", "1 person", ""),
+        ("orders", "2 people", "1 order has"),
+        (&turku, "1 person", "1 order has"),
+    ] {
+        let form = [("to", to), ("subject", "Toimitus"), ("text", "Hei")];
+        send(&app, Method::POST, "/admin/CreateNewsletter", &boss, &form).await?;
+        let uri = format!(
+            "/admin/SendNewsletter?newsletterId={}",
+            newsletter(&db).await?
+        );
+        let page = text(send(&app, Method::GET, &uri, &boss, &[]).await?).await?;
+        assert!(page.contains(&format!("Send to {count}")), "{to}: {page}");
+        assert_eq!(page.contains("no email address"), !no_email.is_empty());
+        assert!(page.contains(no_email), "{to}");
+    }
+    let id = newsletter(&db).await?;
+    let uri = format!("/admin/ShowNewsletter?newsletterId={id}");
+    let page = text(send(&app, Method::GET, &uri, &boss, &[]).await?).await?;
+    assert!(page.contains("pickup point Turku"), "{page}");
+    let uri = format!("/admin/EmailNewsletter?newsletterId={id}");
+    let page = text(send(&app, Method::GET, &uri, &boss, &[]).await?).await?;
+    assert!(page.contains("koska olet tilannut") && !page.contains("LeaveNewsletter"));
+    let uri = format!("/admin/SendNewsletter?newsletterId={id}");
+    let page = text(send(&app, Method::GET, &uri, &boss, &[]).await?).await?;
+    send(&app, Method::POST, &uri, &boss, &[("seen", seen(&page))]).await?;
+    let queued: Vec<String> = sqlx::query_scalar("SELECT email FROM newsletter_emails")
+        .fetch_all(&db)
+        .await?;
+    assert_eq!(queued, ["t@example.com"]);
+    assert!(!bosco_web::db::delete_pickup_point(&db, points[1]).await?);
     Ok(())
 }

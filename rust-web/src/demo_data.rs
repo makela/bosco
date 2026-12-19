@@ -516,7 +516,7 @@ async fn insert_customer(tx: &mut sqlx::PgConnection, c: &DemoCustomer) -> sqlx:
 
 /// Two newsletters to look at, as visitors can't write them: one sent ten
 /// days ago to all the readers, of whom one's email failed and two left
-/// through it, and a draft
+/// through it, and a draft to those waiting for their order
 async fn example_newsletters(
     tx: &mut sqlx::PgConnection,
     locale: Locale,
@@ -530,7 +530,7 @@ async fn example_newsletters(
             ),
             (
                 "Öljy on matkalla",
-                "Hei,\n\nkiitos tilauksista! Kerromme **toimituspäivän**, kun öljy on perillä.\n\nEhdit vielä [tilata lisää](/NewOrder).\n\nTerveisin Bosco Falconeria",
+                "Hei,\n\nkiitos tilauksista! Kerromme **toimituspäivän**, kun öljy on perillä. Noutopaikan osoite on laskussasi.\n\nTerveisin Bosco Falconeria",
             ),
         ],
         Locale::En => [
@@ -540,7 +540,7 @@ async fn example_newsletters(
             ),
             (
                 "The oil is on its way",
-                "Hello,\n\nthank you for your orders! We'll tell the **delivery day** once the oil has arrived.\n\nThere's still time to [order more](/NewOrder).\n\nBest regards, Bosco Falconeria",
+                "Hello,\n\nthank you for your orders! We'll tell the **delivery day** once the oil has arrived. The pickup point's address is on your invoice.\n\nBest regards, Bosco Falconeria",
             ),
         ],
         Locale::Fr => [
@@ -550,7 +550,7 @@ async fn example_newsletters(
             ),
             (
                 "L'huile est en route",
-                "Bonjour,\n\nmerci pour vos commandes\u{a0}! Nous vous indiquerons le **jour de livraison** quand l'huile sera arrivée.\n\nVous pouvez encore [commander](/NewOrder).\n\nCordialement, Bosco Falconeria",
+                "Bonjour,\n\nmerci pour vos commandes\u{a0}! Nous vous indiquerons le **jour de livraison** quand l'huile sera arrivée. L'adresse du point de retrait figure sur votre facture.\n\nCordialement, Bosco Falconeria",
             ),
         ],
     };
@@ -595,8 +595,8 @@ async fn example_newsletters(
         }
     }
     sqlx::query(
-        "INSERT INTO newsletters (subject, text, created_at, last_modified_at)
-         VALUES ($1, $2, $3, $3)",
+        "INSERT INTO newsletters (subject, text, created_at, last_modified_at, to_orderers)
+         VALUES ($1, $2, $3, $3, true)",
     )
     .bind(draft.0)
     .bind(draft.1)

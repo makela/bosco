@@ -770,10 +770,10 @@ fn data_sections(locale: crate::l10n::Locale, data: &db::PersonData) -> Vec<Sect
         if let Some(at) = sent.left_at {
             fields.push(("Left the newsletter through it", utc(at)));
         }
-        let kind = if sent.is_test {
-            "Newsletter's test"
-        } else {
-            "Newsletter"
+        let kind = match (sent.is_test, sent.to_orderers) {
+            (true, _) => "Letter's test",
+            (false, true) => "Letter about an order",
+            (false, false) => "Newsletter",
         };
         sections.push((format!("{kind}: {}", sent.subject), fields));
     }

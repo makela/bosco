@@ -101,6 +101,7 @@ pub enum Text {
     NewsletterEmailIgnore,
     NewsletterLeaveHelp,
     NewsletterReason,
+    NewsletterOrderReason,
 }
 
 impl Text {
@@ -373,6 +374,15 @@ impl Text {
             }
             (Text::NewsletterReason, Locale::Fr) => {
                 "Vous recevez cet e-mail car vous êtes inscrit à la newsletter de Bosco Falconeria."
+            }
+            (Text::NewsletterOrderReason, Locale::Fi) => {
+                "Saat tämän viestin, koska olet tilannut Bosco Falconerialta."
+            }
+            (Text::NewsletterOrderReason, Locale::En) => {
+                "You get this email because you have ordered from Bosco Falconeria."
+            }
+            (Text::NewsletterOrderReason, Locale::Fr) => {
+                "Vous recevez cet e-mail car vous avez commandé chez Bosco Falconeria."
             }
             (Text::NewsletterEmailIgnore, Locale::Fi) => {
                 "Jos et tilannut uutiskirjettä, voit jättää tämän viestin huomiotta: osoitettasi ei lisätä."

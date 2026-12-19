@@ -9,6 +9,7 @@ use maud::{Markup, PreEscaped, html};
 
 use crate::db::{Invoice, words};
 use crate::l10n::{Locale, Text};
+use crate::newsletters::Audience;
 use crate::views::{markdown, markdown_at, money};
 
 /// Who the emails are from, and where replies go: the instance's
@@ -125,33 +126,41 @@ pub fn newsletter_confirmation(
 }
 
 /// A newsletter's email as its reader sees it, in plain text and HTML, with
-/// the unsubscribe link of `code`. The admin shows it too.
+/// the unsubscribe link of `code`; without one it's a letter about the
+/// reader's order. The admin shows it too.
 pub fn newsletter(
     locale: Locale,
     site_url: &str,
-    code: uuid::Uuid,
+    code: Option<uuid::Uuid>,
     text: &str,
 ) -> (String, String) {
     let t = |text: Text| text.text(locale);
     let base = site_url.trim_end_matches('/');
-    let link = leave_link(base, code);
+    let link = code.map(|code| leave_link(base, code));
+    let reason = t(match link {
+        Some(_) => Text::NewsletterReason,
+        None => Text::NewsletterOrderReason,
+    });
     let html = html! {
         div style="max-width: 40em" {
             (newsletter_text(base, text))
             hr style="margin-top: 2em";
             p style="font-size: 14px; color: #595959" {
-                (t(Text::NewsletterReason)) " "
-                a href=(link) style="color: #595959" { (t(Text::Unsubscribe)) }
+                (reason)
+                @if let Some(link) = &link {
+                    " " a href=(link) style="color: #595959" { (t(Text::Unsubscribe)) }
+                }
             }
         }
     };
     // The text as it was written, with the pictures' full addresses
-    let plain = format!(
-        "{}\n\n-- \n{}\n{}: {link}\n",
+    let mut plain = format!(
+        "{}\n\n-- \n{reason}\n",
         text.trim().replace("](/", &format!("]({base}/")),
-        t(Text::NewsletterReason),
-        t(Text::Unsubscribe),
     );
+    if let Some(link) = link {
+        plain += &format!("{}: {link}\n", t(Text::Unsubscribe));
+    }
     (plain, html.into_string())
 }
 
@@ -165,15 +174,18 @@ fn leave_link(site_url: &str, code: uuid::Uuid) -> String {
 
 /// A newsletter's email to one reader, with the link only theirs to leave the
 /// newsletter: at the end, and in the headers for the mail program's own
-/// button (RFC 2369 and 8058). Pictures are shown from the site.
+/// button (RFC 2369 and 8058); one about an order has neither. Pictures are shown from the site.
 pub fn newsletter_mail(
     addresses: &Addresses,
     locale: Locale,
     site_url: &str,
     email: &crate::newsletters::DueEmail,
 ) -> Result<Message, String> {
-    let link = leave_link(site_url, email.id);
-    let (plain, html) = newsletter(locale, site_url, email.id, &email.text);
+    let code = match email.audience() {
+        Audience::Readers => Some(email.id),
+        Audience::Orderers(_) => None,
+    };
+    let (plain, html) = newsletter(locale, site_url, code, &email.text);
     let to = Mailbox::new(
         None,
         email
@@ -188,15 +200,19 @@ pub fn newsletter_mail(
     if let Some(reply_to) = &addresses.reply_to {
         message = message.reply_to(reply_to.clone());
     }
+    if let Some(code) = code {
+        let link = leave_link(site_url, code);
+        message = message
+            .raw_header(header("List-Unsubscribe", format!("<{link}>")))
+            .raw_header(header(
+                "List-Unsubscribe-Post",
+                "List-Unsubscribe=One-Click".to_string(),
+            ));
+    }
     message
         .to(to)
         .subject(&email.subject)
         .message_id(None)
-        .raw_header(header("List-Unsubscribe", format!("<{link}>")))
-        .raw_header(header(
-            "List-Unsubscribe-Post",
-            "List-Unsubscribe=One-Click".to_string(),
-        ))
         .multipart(MultiPart::alternative_plain_html(plain, html))
         .map_err(|e| e.to_string())
 }

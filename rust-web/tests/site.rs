@@ -1264,7 +1264,13 @@ async fn a_single_pickup_point_is_shown(db: PgPool) -> TestResult {
 #[sqlx::test(migrations = false)]
 async fn a_newsletter_emails_link_takes_its_reader_off(db: PgPool) -> TestResult {
     schema(&db).await?;
-    let newsletter = bosco_web::newsletters::create(&db, "Sato", "![Puu](/pictures/1.jpg)").await?;
+    let newsletter = bosco_web::newsletters::create(
+        &db,
+        bosco_web::newsletters::Audience::Readers,
+        "Sato",
+        "![Puu](/pictures/1.jpg)",
+    )
+    .await?;
     let mut codes = Vec::new();
     for email in ["a@example.com", "b@example.com"] {
         sqlx::query("INSERT INTO customers (email, phone, subscribed_at) VALUES ($1, '', NOW())")

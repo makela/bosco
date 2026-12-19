@@ -294,13 +294,16 @@ impl Worker {
     }
 
     /// Sends the next of a newsletter's emails, if one may go now; whether
-    /// there was one. A reader who left before their turn gets none.
+    /// there was one. A reader who left before their turn gets none, nor one
+    /// whose order was delivered or cancelled.
     pub async fn send_next_newsletter(&self) -> sqlx::Result<bool> {
         let Some(email) = newsletters::next_email(&self.db, self.newsletters_per_hour).await?
         else {
             return Ok(false);
         };
-        if !email.is_test && !newsletters::is_reader(&self.db, &email.email).await? {
+        if !email.is_test
+            && !newsletters::is_recipient(&self.db, email.audience(), &email.email).await?
+        {
             newsletters::drop_email(&self.db, email.id).await?;
             return Ok(true);
         }

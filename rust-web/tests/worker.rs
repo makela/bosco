@@ -349,7 +349,13 @@ async fn newsletter(db: &PgPool, emails: &[&str]) -> Result<Uuid, Box<dyn std::e
             .await?;
     }
     let text = "Oliivit **kypsyvat**\n\n![Puu](/pictures/1.jpg)";
-    let id = newsletters::create(db, "Sadonkorjuu", text).await?;
+    let id = newsletters::create(
+        db,
+        bosco_web::newsletters::Audience::Readers,
+        "Sadonkorjuu",
+        text,
+    )
+    .await?;
     let draft = newsletters::find(db, id).await?.ok_or("no draft")?;
     let count = newsletters::start(db, id, user, draft.last_modified_at).await?;
     assert_eq!(count, Some(emails.len()));
@@ -537,5 +543,42 @@ async fn a_year_later_only_the_newsletters_numbers_are_left(db: PgPool) -> TestR
         (1, 1, 1)
     );
     assert!(!newsletters::leave(&db, code).await?, "the link is old");
+    Ok(())
+}
+
+/// One about the orders has no unsubscribe link, and doesn't go to one whose
+/// order was delivered before their turn
+#[sqlx::test(migrations = false)]
+async fn a_letter_about_the_orders_goes_to_those_still_waiting(db: PgPool) -> TestResult {
+    let product = shop(&db).await?;
+    let first = order(&db, &product).await?;
+    let user: Uuid = sqlx::query_scalar(
+        "INSERT INTO users (email, password_hash) VALUES ('boss@example.com', 'x') RETURNING id",
+    )
+    .fetch_one(&db)
+    .await?;
+    // On no newsletter
+    db::unsubscribe(&db, "anna@example.com").await?;
+    let stub = AsyncStubTransport::new_ok();
+    let sender = worker(&db, Mailer::Stub(stub.clone()));
+    for delivered in [false, true] {
+        let to = newsletters::Audience::Orderers(None);
+        let id = newsletters::create(&db, to, "Toimitus", "Huomenna").await?;
+        let draft = newsletters::find(&db, id).await?.ok_or("no draft")?;
+        let count = newsletters::start(&db, id, user, draft.last_modified_at).await?;
+        assert_eq!(count, Some(1));
+        if delivered {
+            sqlx::query("UPDATE orders SET delivered_at = NOW() WHERE id = $1")
+                .bind(first)
+                .execute(&db)
+                .await?;
+        }
+        minutes_later(&db, 60).await?;
+        assert!(sender.send_next_newsletter().await?);
+        assert_eq!(stub.messages().await.len(), 1);
+    }
+    let message = stub.messages().await[0].1.clone();
+    assert!(message.contains("you have ordered"), "{message}");
+    assert!(!message.contains("nsubscribe"), "{message}");
     Ok(())
 }

@@ -1,6 +1,7 @@
-//! The admin's newsletters: drafts, written like the welcome message
+//! The admin's letters: newsletters, for everyone on the newsletter, and
+//! letters to those whose order waits for its delivery. Drafts, written like the welcome message
 //! (Markdown, pictures, a preview), tried on one's own address, and sent to
-//! every reader; then how the sending goes. The worker sends the emails. A
+//! everyone it's for; then how the sending goes. The worker sends the emails. A
 //! sent newsletter stays as it was: it can only be copied into a new draft.
 
 use std::sync::Arc;
@@ -16,8 +17,8 @@ use uuid::Uuid;
 
 use crate::admin::{self, Crumb};
 use crate::admin_orders::date_time;
-use crate::db::AdminUser;
-use crate::newsletters::{self, Newsletter, Progress};
+use crate::db::{self, AdminUser, PickupPoint};
+use crate::newsletters::{self, Audience, Newsletter, Progress};
 use crate::permission::Permission;
 use crate::session::{FLASH_ERROR, FLASH_SUCCESS, Session};
 use crate::views::markdown;
@@ -30,8 +31,8 @@ const CREATE: &str = "/admin/CreateNewsletter";
 type Params = Vec<(String, String)>;
 type Fields = std::result::Result<Form<Params>, FormRejection>;
 
-const DEMO_REFUSAL: &str = "The demo sends no emails, and its newsletters can't be changed";
-const ALREADY_SENT: &str = "The newsletter has been sent, so it can't be changed any more";
+const DEMO_REFUSAL: &str = "The demo sends no emails, and its letters can't be changed";
+const ALREADY_SENT: &str = "The letter has been sent, so it can't be changed any more";
 
 fn path(action: &str, id: Uuid) -> String {
     format!("/admin/{action}Newsletter?newsletterId={id}")
@@ -135,26 +136,27 @@ async fn list(
         Err(response) => return Ok(response),
     };
     let all = newsletters::all(&state.db).await?;
-    let readers = newsletters::reader_count(&state.db).await?;
-    let mut crumbs = vec![
-        Crumb::link("Home", admin::WELCOME),
-        Crumb::text("Newsletters"),
-    ];
+    let readers = newsletters::recipient_count(&state.db, Audience::Readers).await?;
+    let waiting = newsletters::recipient_count(&state.db, Audience::Orderers(None)).await?;
+    let mut crumbs = vec![Crumb::link("Home", admin::WELCOME), Crumb::text("Letters")];
     if !state.site.demo {
         crumbs.push(Crumb::link("New", NEW));
     }
     let content = html! {
         (admin::breadcrumb(&crumbs))
-        p class="my-4" { "The newsletter has " (people(readers)) "." }
+        p class="my-4" {
+            "On the newsletter: " (people(readers)) ". Waiting for their order: " (people(waiting)) "."
+        }
         div.table-responsive {
             table.table {
-                thead { tr { th { "Subject" } th { "Sent" } } }
+                thead { tr { th { "Subject" } th { "To" } th { "Sent" } } }
                 tbody {
                     @for newsletter in &all {
                         tr {
                             td class="!whitespace-normal wrap-anywhere" {
                                 a href=(path("Show", newsletter.id)) { (newsletter.subject) }
                             }
+                            td class="!whitespace-normal" { (audience(newsletter)) }
                             td {
                                 @match newsletter.sent_at {
                                     Some(at) => { (date_time(at)) @if newsletter.stopped_at.is_some() { " (stopped)" } }
@@ -170,13 +172,105 @@ async fn list(
     Ok(admin::page(&state, session, &content))
 }
 
-/// "1 reader", "143 readers"
+/// "1 person", "143 people"
 fn people(count: usize) -> String {
-    format!("{count} reader{}", if count == 1 { "" } else { "s" })
+    format!("{count} {}", if count == 1 { "person" } else { "people" })
+}
+
+/// Whom the letter is for, in words
+fn audience(newsletter: &Newsletter) -> String {
+    match (newsletter.audience(), &newsletter.pickup_point) {
+        (Audience::Readers, _) => "everyone on the newsletter".into(),
+        (Audience::Orderers(_), None) => "those waiting for their order".into(),
+        (Audience::Orderers(_), Some(point)) => {
+            format!("those waiting for their order, pickup point {point}")
+        }
+    }
+}
+
+/// What a letter's form has: whom it's for isn't chosen at first, so that it
+/// can't go to the wrong people unnoticed
+#[derive(Default)]
+struct Draft {
+    to: Option<Audience>,
+    subject: String,
+    text: String,
+}
+
+impl Draft {
+    /// The form's, with the subject on one line, as a header's
+    fn read(form: Fields, points: &[PickupPoint]) -> Self {
+        let fields = form.map(|Form(fields)| fields).unwrap_or_default();
+        let get = |name| value(&fields, name).unwrap_or_default();
+        Self {
+            to: match get("to") {
+                "newsletter" => Some(Audience::Readers),
+                "orders" => Some(Audience::Orderers(None)),
+                point => points
+                    .iter()
+                    .find(|p| p.id.to_string() == point)
+                    .map(|p| Audience::Orderers(Some(p.id))),
+            },
+            subject: get("subject")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+            text: get("text").to_string(),
+        }
+    }
+
+    /// Whom it's for, when everything is there
+    fn complete(&self) -> Option<Audience> {
+        self.to
+            .filter(|_| !self.subject.is_empty() && !self.text.trim().is_empty())
+    }
+}
+
+/// The choice of whom the letter is for
+fn audience_choice(to: Option<Audience>, points: &[PickupPoint], wrong: bool) -> Markup {
+    let mut choices = vec![(
+        "newsletter".to_string(),
+        "Everyone on the newsletter".to_string(),
+        Audience::Readers,
+    )];
+    choices.push((
+        "orders".into(),
+        "Those waiting for their order".into(),
+        Audience::Orderers(None),
+    ));
+    for point in points {
+        choices.push((
+            point.id.to_string(),
+            format!("Those waiting for their order, pickup point {}", point.name),
+            Audience::Orderers(Some(point.id)),
+        ));
+    }
+    html! {
+        div class="letter-to my-6" role="radiogroup" aria-labelledby="newsletter_to"
+            aria-invalid=[wrong.then_some("true")]
+            aria-describedby=(if wrong { "newsletter_to_error newsletter_to_help" } else { "newsletter_to_help" }) {
+            p class="font-medium text-gray-700" #newsletter_to { "Who gets it" }
+            @for (i, (value, label, audience)) in choices.iter().enumerate() {
+                label {
+                    input type="radio" name="to" value=(value) required
+                        checked[to == Some(*audience)] autofocus[wrong && i == 0];
+                    span { (label) }
+                }
+            }
+            @if wrong {
+                div.invalid-feedback #newsletter_to_error { "Choose who gets it" }
+            }
+            p class="text-gray-600 text-sm" #newsletter_to_help {
+                "Those waiting for their order get it also when they aren't on the newsletter, and it has no unsubscribe link. So write to them only about their order, not to sell more."
+            }
+        }
+    }
 }
 
 /// The form of a draft, with what is wrong with it
-fn form(action: &str, subject: &str, text: &str, checked: bool, button: &str) -> Markup {
+fn form(action: &str, draft: &Draft, points: &[PickupPoint], checked: bool) -> Markup {
+    let Draft { to, subject, text } = draft;
+    let no_audience = checked && to.is_none();
     let no_subject = checked && subject.trim().is_empty();
     let no_text = checked && text.trim().is_empty();
     let field = |wrong: bool| {
@@ -190,13 +284,14 @@ fn form(action: &str, subject: &str, text: &str, checked: bool, button: &str) ->
     };
     html! {
         form method="POST" action=(action) class="edit-form" {
+            (audience_choice(*to, points, no_audience))
             div class="flex flex-col my-6 space-y-2" {
                 label class="font-medium text-gray-700" for="newsletter_subject" { "Subject" }
                 input type="text" name="subject" id="newsletter_subject" required maxlength="200"
                     value=(subject) class=(field(no_subject))
                     aria-invalid=[no_subject.then_some("true")]
                     aria-describedby=[no_subject.then_some("newsletter_subject_error")]
-                    autofocus[no_subject];
+                    autofocus[no_subject && !no_audience];
                 @if no_subject {
                     div.invalid-feedback #newsletter_subject_error { "Write a subject" }
                 }
@@ -206,26 +301,26 @@ fn form(action: &str, subject: &str, text: &str, checked: bool, button: &str) ->
                 textarea name="text" id="newsletter_text" required class=(field(no_text))
                     aria-invalid=[no_text.then_some("true")]
                     aria-describedby=[no_text.then_some("newsletter_text_error")]
-                    autofocus[no_text && !no_subject] { (text) }
+                    autofocus[no_text && !no_subject && !no_audience] { (text) }
                 @if no_text {
                     div.invalid-feedback #newsletter_text_error { "Write the text" }
                 }
-                p class="text-gray-600 text-sm" { "The unsubscribe link is added to the end of every email." }
+                p class="text-gray-600 text-sm" { "The end of the email, with a newsletter's unsubscribe link, is added by itself: see it with “See the email” after saving." }
             }
             (crate::admin_texts::picture_tools())
-            button class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded" type="submit" { (button) }
+            button class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded" type="submit" { "Save the draft" }
         }
     }
 }
 
-fn new_page(subject: &str, text: &str, checked: bool) -> Markup {
+fn new_page(draft: &Draft, points: &[PickupPoint], checked: bool) -> Markup {
     html! {
         (admin::breadcrumb(&[
             Crumb::link("Home", admin::WELCOME),
-            Crumb::link("Newsletters", LIST),
+            Crumb::link("Letters", LIST),
             Crumb::text("New"),
         ]))
-        (form(CREATE, subject, text, checked, "Save the draft"))
+        (form(CREATE, draft, points, checked))
     }
 }
 
@@ -234,24 +329,9 @@ async fn new(State(state): State<Arc<AppState>>, headers: HeaderMap, uri: Uri) -
         Ok(found) => found,
         Err(response) => return Ok(response),
     };
-    Ok(admin::page(&state, session, &new_page("", "", false)))
-}
-
-/// The form's subject, on one line as a header's, and text
-fn fields(form: Fields) -> (String, String) {
-    let fields = form.map(|Form(fields)| fields).unwrap_or_default();
-    let get = |name| value(&fields, name).unwrap_or_default();
-    (
-        get("subject")
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" "),
-        get("text").to_string(),
-    )
-}
-
-fn complete(subject: &str, text: &str) -> bool {
-    !subject.trim().is_empty() && !text.trim().is_empty()
+    let points = db::pickup_points(&state.db).await?;
+    let content = new_page(&Draft::default(), &points, false);
+    Ok(admin::page(&state, session, &content))
 }
 
 async fn create(
@@ -264,15 +344,13 @@ async fn create(
         Ok(found) => found,
         Err(response) => return Ok(response),
     };
-    let (subject, text) = fields(form);
-    if !complete(&subject, &text) {
-        return Ok(admin::page(
-            &state,
-            session,
-            &new_page(&subject, &text, true),
-        ));
-    }
-    let id = newsletters::create(&state.db, &subject, &text).await?;
+    let points = db::pickup_points(&state.db).await?;
+    let draft = Draft::read(form, &points);
+    let Some(to) = draft.complete() else {
+        let content = new_page(&draft, &points, true);
+        return Ok(admin::page(&state, session, &content));
+    };
+    let id = newsletters::create(&state.db, to, &draft.subject, &draft.text).await?;
     tracing::info!(newsletter = %id, user = %user.id, "wrote a newsletter");
     Ok(go(
         &state,
@@ -283,12 +361,17 @@ async fn create(
     ))
 }
 
-fn edit_page(newsletter: &Newsletter, subject: &str, text: &str, checked: bool) -> Markup {
+fn edit_page(
+    newsletter: &Newsletter,
+    draft: &Draft,
+    points: &[PickupPoint],
+    checked: bool,
+) -> Markup {
     let show = path("Show", newsletter.id);
     html! {
         (admin::breadcrumb(&[
             Crumb::link("Home", admin::WELCOME),
-            Crumb::link("Newsletters", LIST),
+            Crumb::link("Letters", LIST),
             Crumb::link(&newsletter.subject, &show),
             Crumb::text("Edit"),
             // The js-delete link asks first, then sends the DELETE
@@ -296,7 +379,7 @@ fn edit_page(newsletter: &Newsletter, subject: &str, text: &str, checked: bool) 
                 a href=(path("Delete", newsletter.id)) class="js-delete back-button" { "Delete" }
             }),
         ]))
-        (form(&path("Update", newsletter.id), subject, text, checked, "Save the draft"))
+        (form(&path("Update", newsletter.id), draft, points, checked))
     }
 }
 
@@ -315,7 +398,13 @@ async fn edit(
         let show = path("Show", n.id);
         return Ok(go(&state, session, FLASH_ERROR, ALREADY_SENT, &show));
     }
-    let content = edit_page(n, &n.subject, &n.text, false);
+    let points = db::pickup_points(&state.db).await?;
+    let draft = Draft {
+        to: Some(n.audience()),
+        subject: n.subject.clone(),
+        text: n.text.clone(),
+    };
+    let content = edit_page(n, &draft, &points, false);
     Ok(admin::page(&state, session, &content))
 }
 
@@ -331,12 +420,14 @@ async fn update(
         Err(response) => return Ok(response),
     };
     let id = newsletter.id;
-    let (subject, text) = fields(form);
-    if !complete(&subject, &text) {
-        let content = edit_page(&newsletter, &subject, &text, true);
+    let points = db::pickup_points(&state.db).await?;
+    let draft = Draft::read(form, &points);
+    let Some(to) = draft.complete() else {
+        let content = edit_page(&newsletter, &draft, &points, true);
         return Ok(admin::page(&state, session, &content));
-    }
-    let (kind, message) = if newsletters::update(&state.db, id, &subject, &text).await? {
+    };
+    let updated = newsletters::update(&state.db, id, to, &draft.subject, &draft.text).await?;
+    let (kind, message) = if updated {
         tracing::info!(newsletter = %id, user = %user.id, "changed a newsletter");
         (FLASH_SUCCESS, "Draft saved")
     } else {
@@ -424,7 +515,7 @@ async fn show(
     let edit = path("Edit", id);
     let mut crumbs = vec![
         Crumb::link("Home", admin::WELCOME),
-        Crumb::link("Newsletters", LIST),
+        Crumb::link("Letters", LIST),
         Crumb::text(&newsletter.subject),
     ];
     if newsletter.sent_at.is_none() && !demo {
@@ -433,6 +524,7 @@ async fn show(
     let content = html! {
         (admin::breadcrumb(&crumbs))
         (emails_off(&state))
+        p class="my-4" { "To: " strong { (audience(&newsletter)) } }
         @if let Some(sending) = sending {
             (sending)
         } @else {
@@ -449,7 +541,7 @@ async fn show(
             div.order-steps {
                 (email_link(id))
                 (button("Test", id, &format!("Send a test to {}", user.email)))
-                a class="btn-small" href=(path("Send", id)) { "Send to the readers…" }
+                a class="btn-small" href=(path("Send", id)) { "Send…" }
             }
         }
         h1 class="mt-8 clear-both" { (newsletter.subject) }
@@ -469,6 +561,21 @@ async fn sending(state: &AppState, newsletter: &Newsletter) -> Result<Markup> {
     } = newsletters::progress(&state.db, id).await?;
     let failures = newsletters::failures(&state.db, id).await?;
     let stopped = newsletter.stopped_at.is_some();
+    let mut numbers = vec![
+        ("Sent", sent),
+        (
+            if stopped {
+                "Not sent, as it was stopped"
+            } else {
+                "Waiting"
+            },
+            waiting,
+        ),
+        ("Failed", failed),
+    ];
+    if newsletter.audience() == Audience::Readers {
+        numbers.push(("Left the newsletter through it", left_through));
+    }
     Ok(html! {
         p class="my-4" {
             @if let Some(at) = newsletter.sent_at { "Sending started " (date_time(at)) ". " }
@@ -477,12 +584,7 @@ async fn sending(state: &AppState, newsletter: &Newsletter) -> Result<Markup> {
             @else { "All done." }
         }
         table class="mb-4" {
-            @for (label, count) in [
-                ("Sent", sent),
-                (if stopped { "Not sent, as it was stopped" } else { "Waiting" }, waiting),
-                ("Failed", failed),
-                ("Left the newsletter through it", left_through),
-            ] {
+            @for (label, count) in numbers {
                 tr {
                     th class="text-left font-normal text-gray-600 pr-4" { (label) }
                     td { (count) }
@@ -533,7 +635,9 @@ async fn email(
     };
     let site = &state.site;
     let base = site.base_url.as_deref().unwrap_or_default();
-    let (plain, email) = crate::mail::newsletter(site.locale, base, Uuid::nil(), &newsletter.text);
+    let readers = newsletter.audience() == Audience::Readers;
+    let code = readers.then_some(Uuid::nil());
+    let (plain, email) = crate::mail::newsletter(site.locale, base, code, &newsletter.text);
     let document = format!(
         "<!DOCTYPE html><meta charset=\"utf-8\"><base target=\"_blank\">\
          <body style=\"margin: 16px; font-family: sans-serif\">{email}"
@@ -542,14 +646,15 @@ async fn email(
     let content = html! {
         (admin::breadcrumb(&[
             Crumb::link("Home", admin::WELCOME),
-            Crumb::link("Newsletters", LIST),
+            Crumb::link("Letters", LIST),
             Crumb::link(&newsletter.subject, &show),
             Crumb::text("The email"),
         ]))
         p class="my-4" { "Subject: " strong { (newsletter.subject) } }
         iframe class="email-view" title="The email" sandbox="" srcdoc=(document) {}
         p class="my-4 text-gray-600 text-sm" {
-            "Mail programs differ a little in how they show it. The links do nothing here; in the email, each reader has an unsubscribe link of their own."
+            "Mail programs differ a little in how they show it. The links do nothing here."
+            @if readers { " In the email, each reader has an unsubscribe link of their own." }
         }
         h2 class="text-lg font-semibold mt-6 mb-2" { "As plain text" }
         p { "For mail programs that don't show formatted emails:" }
@@ -596,21 +701,22 @@ async fn confirm(
     if newsletter.sent_at.is_some() {
         return Ok(go(&state, session, FLASH_ERROR, ALREADY_SENT, &show));
     }
-    let readers = newsletters::reader_count(&state.db).await?;
+    let readers = newsletters::recipient_count(&state.db, newsletter.audience()).await?;
+    let no_email = newsletters::orders_without_email(&state.db, newsletter.audience()).await?;
     let content = html! {
         (admin::breadcrumb(&[
             Crumb::link("Home", admin::WELCOME),
-            Crumb::link("Newsletters", LIST),
+            Crumb::link("Letters", LIST),
             Crumb::link(&newsletter.subject, &show),
             Crumb::text("Send"),
         ]))
         (emails_off(&state))
         @if readers == 0 {
-            p { "The newsletter has no readers yet." }
+            p { "Now it would go to nobody: " (audience(&newsletter)) "." }
         } @else {
             p class="my-4" {
-                "Send “" (newsletter.subject) "” to " strong { (people(readers)) } "? "
-                "It can't be changed after that."
+                "Send “" (newsletter.subject) "” to " strong { (people(readers)) } ", "
+                (audience(&newsletter)) "? It can't be changed after that."
             }
             form method="POST" action=(path("Send", newsletter.id)) {
                 // What is sent is what is shown here: see newsletters::start
@@ -618,6 +724,12 @@ async fn confirm(
                 button class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded" type="submit" {
                     "Send to " (people(readers))
                 }
+            }
+        }
+        @if no_email > 0 {
+            p class="my-4 clear-both" {
+                strong { (no_email) @if no_email == 1 { " order has" } @else { " orders have" } " no email address" }
+                ", so tell them some other way: see the " a href="/admin/Orders" { "orders" } "."
             }
         }
         h1 class="mt-8 clear-both" { (newsletter.subject) }
@@ -730,7 +842,13 @@ async fn copy(
         Ok(found) => found,
         Err(response) => return Ok(response),
     };
-    let id = newsletters::create(&state.db, &newsletter.subject, &newsletter.text).await?;
+    let id = newsletters::create(
+        &state.db,
+        newsletter.audience(),
+        &newsletter.subject,
+        &newsletter.text,
+    )
+    .await?;
     tracing::info!(newsletter = %id, user = %user.id, "copied a newsletter");
     Ok(go(
         &state,

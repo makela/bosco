@@ -118,7 +118,9 @@ CREATE TABLE newsletters (
     stopped_at TIMESTAMP WITH TIME ZONE DEFAULT NULL,
     old_sent INT DEFAULT 0 NOT NULL,
     old_failed INT DEFAULT 0 NOT NULL,
-    old_left INT DEFAULT 0 NOT NULL
+    old_left INT DEFAULT 0 NOT NULL,
+    to_orderers BOOLEAN DEFAULT false NOT NULL,
+    pickup_point_id UUID DEFAULT NULL
 );
 CREATE TABLE newsletter_emails (
     id UUID DEFAULT uuid_generate_v4() PRIMARY KEY NOT NULL,
@@ -174,6 +176,7 @@ CREATE INDEX text_changes_producer_id_index ON text_changes (producer_id);
 CREATE INDEX text_changes_user_id_index ON text_changes (user_id);
 ALTER TABLE email_order_jobs ADD CONSTRAINT email_order_jobs_ref_order_id FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE NO ACTION;
 ALTER TABLE newsletter_emails ADD CONSTRAINT newsletter_emails_ref_newsletter_id FOREIGN KEY (newsletter_id) REFERENCES newsletters (id) ON DELETE CASCADE;
+ALTER TABLE newsletters ADD CONSTRAINT newsletters_ref_pickup_point_id FOREIGN KEY (pickup_point_id) REFERENCES pickup_points (id) ON DELETE NO ACTION;
 ALTER TABLE newsletters ADD CONSTRAINT newsletters_ref_sent_by FOREIGN KEY (sent_by) REFERENCES users (id) ON DELETE NO ACTION;
 ALTER TABLE ordered_products ADD CONSTRAINT ordered_products_ref_order_id FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE NO ACTION;
 ALTER TABLE ordered_products ADD CONSTRAINT ordered_products_ref_product_id FOREIGN KEY (product_id) REFERENCES products (id) ON DELETE NO ACTION;

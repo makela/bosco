@@ -323,11 +323,13 @@ pub async fn create_example_pickup_points(
     Ok((helsinki, turku))
 }
 
-/// Deletes a point without orders; false (and nothing deleted) if it has any
+/// Deletes a point without orders; false (and nothing deleted) if it has any,
+/// or a letter to those who ordered there
 pub async fn delete_pickup_point(db: &PgPool, id: Uuid) -> sqlx::Result<bool> {
     let deleted = sqlx::query(
         "DELETE FROM pickup_points WHERE id = $1
-           AND NOT EXISTS (SELECT 1 FROM orders WHERE pickup_point_id = $1)",
+           AND NOT EXISTS (SELECT 1 FROM orders WHERE pickup_point_id = $1)
+           AND NOT EXISTS (SELECT 1 FROM newsletters WHERE pickup_point_id = $1)",
     )
     .bind(id)
     .execute(db)

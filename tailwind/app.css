@@ -239,6 +239,19 @@ a.btn-small.danger, button.btn-small.danger, input[type=submit].btn-small.danger
   @apply float-none;
 }
 
+/* The choice of whom a letter is for, one on each line */
+.letter-to p {
+  @apply px-0;
+}
+
+.letter-to label {
+  @apply flex items-start gap-2 py-1;
+}
+
+.letter-to input[type=radio] {
+  @apply mt-1 shrink-0;
+}
+
 /* A newsletter's email as its reader sees it */
 iframe.email-view {
   @apply block h-[36rem] max-h-[80vh] w-full max-w-3xl rounded-md border border-gray-300 bg-white;

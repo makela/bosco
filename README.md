@@ -281,15 +281,25 @@ picture.
 
 ### Newsletter
 
-Admins and promoters write the newsletters in the admin (*Newsletters*), like
-the welcome message, with pictures and a preview. A draft can be emailed to
-oneself as a test. Sending it makes an email for every reader
+Admins and promoters write the newsletters in the admin (*Letters*), like
+the welcome message, with pictures and a preview. Each is for one of these:
+
+- everyone on the newsletter, e.g. when ordering opens
+- those waiting for their order, everywhere or at one pickup point, e.g. about
+  the delivery day: whoever has an order that isn't cancelled or delivered,
+  from the year of the newest order. They get it also when they aren't on the
+  newsletter, as it's about their order, and it has no unsubscribe link. The
+  page before sending tells how many orders have no email address.
+
+ A draft can be emailed to
+oneself as a test. Sending it makes an email for everyone it's for
 (`newsletter_emails`), each address once, and the worker sends them:
 
 - at most `newsletterPerHour` an hour (100 by default), an even time apart,
   after any order emails. Keep it well under the SMTP account's limit, which
   the orders share.
-- A reader who left before their turn gets none. A failed email is tried 5
+- A reader who left before their turn gets none, nor one whose order was
+  delivered or cancelled. A failed email is tried 5
   times, 15 minutes apart, and then again if someone asks for it. If the
   worker stops in the middle of one, that reader may get it twice.
 - The newsletter's page tells how many were sent, wait and failed, and why.
@@ -300,7 +310,7 @@ oneself as a test. Sending it makes an email for every reader
 sent newsletter and of a draft, which can be looked at but not changed or
 sent.
 
-Each email has its own link to `baseUrl`/LeaveNewsletter, whose page has a
+Each newsletter email has its own link to `baseUrl`/LeaveNewsletter, whose page has a
 button to leave the newsletter. Its headers give the same address to the mail
 program's own button (RFC 8058). Nothing tells who opened the email.
 

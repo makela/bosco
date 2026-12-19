@@ -78,13 +78,17 @@ async fn resets_the_demo(db: PgPool) -> TestResult {
         panic!("two newsletters")
     };
     assert!(draft.sent_at.is_none() && sent.sent_at.is_some());
+    // The draft is for this season's orders still on their way
+    assert_eq!(draft.audience(), newsletters::Audience::Orderers(None));
+    let waiting = newsletters::recipient_count(&db, draft.audience()).await?;
+    assert!((3..40).contains(&waiting), "{waiting}");
     let progress = newsletters::progress(&db, sent.id).await?;
     assert_eq!(
         (progress.waiting, progress.failed, progress.left_through),
         (0, 1, 2)
     );
     assert_eq!(
-        newsletters::reader_count(&db).await? as i64,
+        newsletters::recipient_count(&db, newsletters::Audience::Readers).await? as i64,
         progress.sent + progress.failed - 2
     );
 
