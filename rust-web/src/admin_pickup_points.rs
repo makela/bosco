@@ -168,7 +168,7 @@ fn deliverer_boxes(deliverers: &Deliverers) -> Markup {
             @if deliverers.is_empty() {
                 p { "There are no logins with the deliverer role." }
             }
-            p class="text-gray-600 text-xs italic" { (WHO_SEES) }
+            p class="text-gray-600 text-sm italic" { (WHO_SEES) }
         }
     }
 }

@@ -172,7 +172,7 @@ fn login_form(demo: bool) -> Markup {
     html! {
         div.h-100 #sessions-new {
             div class="d-flex align-items-center" {
-                div.w-100 {
+                div class="w-100 max-w-full" {
                     div style="max-width: 400px" class="mx-auto mb-5" {
                         h2 { "Please log in" }
                         @if demo {
@@ -510,7 +510,7 @@ impl<'a> Crumb<'a> {
 pub fn breadcrumb(crumbs: &[Crumb]) -> Markup {
     html! {
         nav class="breadcrumbs bg-white my-4" aria-label="Breadcrumb" {
-            ol class="flex items-center space-x-2" role="list" {
+            ol class="flex flex-wrap items-center gap-x-2" role="list" {
                 @for (i, crumb) in crumbs.iter().enumerate() {
                     @let last = i == crumbs.len() - 1;
                     li class={ "flex flex-row space-x-2 text-gray-600 items-center" @if last { " active" } } {

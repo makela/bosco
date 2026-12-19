@@ -62,9 +62,9 @@ impl<'a> Field<'a> {
 
     fn class(&self) -> &'static str {
         if self.error.is_some() {
-            "focus:ring-blue-500 focus:border-blue-500 block w-full border-gray-300 rounded-md is-invalid"
+            "focus:ring-blue-500 focus:border-blue-500 block w-full border-gray-500 rounded-md is-invalid"
         } else {
-            "focus:ring-blue-500 focus:border-blue-500 block w-full border-gray-300 rounded-md"
+            "focus:ring-blue-500 focus:border-blue-500 block w-full border-gray-500 rounded-md"
         }
     }
 
@@ -89,10 +89,10 @@ impl<'a> Field<'a> {
                 label class="font-medium text-gray-700" for=(id) { (self.label) }
                 (input)
                 @if let Some(error) = self.error {
-                    div class="text-red-500 text-xs italic" id={ (id) "_error" } { (error) }
+                    div class="text-red-700 text-sm italic" id={ (id) "_error" } { (error) }
                 }
                 @if let Some(help) = self.help {
-                    p class="text-gray-600 text-xs italic" id={ (id) "_help" } { (help) }
+                    p class="text-gray-600 text-sm italic" id={ (id) "_help" } { (help) }
                 }
             }
         }
@@ -156,7 +156,7 @@ impl<'a> Field<'a> {
                         div class="flex flex-col" {
                             label class="font-medium text-gray-700 form-check-label" for=(id) { (self.label) }
                             @if let Some(help) = self.help {
-                                p class="text-gray-600 text-xs italic" id={ (id) "_help" } { (help) }
+                                p class="text-gray-600 text-sm italic" id={ (id) "_help" } { (help) }
                             }
                         }
                     }
@@ -169,7 +169,7 @@ impl<'a> Field<'a> {
 /// The form's submit button
 pub fn submit(label: &str) -> Markup {
     html! {
-        button class="bg-blue-500 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded" type="submit" { (label) }
+        button class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded" type="submit" { (label) }
     }
 }
 

@@ -345,12 +345,12 @@ fn form(state: &AppState, form: &CustomerForm, editing: Option<Uuid>) -> Markup 
                     label class="font-medium text-gray-700" for=(id) { (label) }
                     input type="text" name=(name) id=(id) value=(value) required[required]
                         autofocus[name == "firstName"]
-                        class={ "focus:ring-blue-500 focus:border-blue-500 block w-full border-gray-300 rounded-md"
+                        class={ "focus:ring-blue-500 focus:border-blue-500 block w-full border-gray-500 rounded-md"
                                 @if error.is_some() { " is-invalid" } }
                         aria-invalid=[error.map(|_| "true")]
                         aria-describedby=[error.map(|_| format!("{id}_error"))];
                     @if let Some(error) = error {
-                        div class="text-red-500 text-xs italic" id={ (id) "_error" } lang=(state.site.locale.code()) { (error.text(state.site.locale)) }
+                        div class="text-red-700 text-sm italic" id={ (id) "_error" } lang=(state.site.locale.code()) { (error.text(state.site.locale)) }
                     }
                 }
             }
@@ -362,7 +362,7 @@ fn form(state: &AppState, form: &CustomerForm, editing: Option<Uuid>) -> Markup 
                     label for="customer_newsletter" { "Gets the newsletter: they asked for it" }
                 }
             }
-            button class="bg-blue-500 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded" type="submit" {
+            button class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded" type="submit" {
                 @if editing.is_some() { "Save" } @else { "Create customer" }
             }
         }
@@ -622,7 +622,7 @@ pub async fn delivery_emails(
             (year_select(years, year))
             (point_select(&points, filter.at, true))
         }
-        p { (emails.join(", ")) }
+        p.wrap-anywhere { (emails.join(", ")) }
     };
     Ok(admin::page(&state, session, &content))
 }
@@ -644,11 +644,11 @@ pub async fn newsletter_emails(
             Crumb::text("Emails for the newsletter"),
         ]))
         p { "Those who asked for the newsletter and haven't unsubscribed. Put this at the end of every newsletter:" }
-        blockquote class="my-4 pl-4 border-l-4 text-gray-700" {
+        blockquote class="my-4 pl-4 border-l-4 text-gray-700 wrap-anywhere" {
             (crate::l10n::Text::Unsubscribe.text(state.site.locale)) ": "
             (state.site.base_url.as_deref().unwrap_or("").trim_end_matches('/')) "/Unsubscribe"
         }
-        p { (emails.join(", ")) }
+        p.wrap-anywhere { (emails.join(", ")) }
     };
     Ok(admin::page(&state, session, &content))
 }
@@ -829,7 +829,7 @@ pub async fn data(
                 @for (label, value) in fields {
                     tr {
                         th class="text-left font-normal text-gray-600 pr-4 align-top" { (label) }
-                        td { (value) }
+                        td class="!whitespace-normal wrap-anywhere" { (value) }
                     }
                 }
             }

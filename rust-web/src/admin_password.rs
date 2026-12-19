@@ -85,7 +85,7 @@ pub async fn new(
                 (field("oldPassword", "Old password", "current-password"))
                 (field("newPassword", "New password", "new-password"))
                 (field("confirmPassword", "Confirm new password", "new-password"))
-                p #password-help class="text-gray-600 text-xs italic" {
+                p #password-help class="text-gray-600 text-sm italic" {
                     "8 to 64 characters: letters a–z and A–Z, digits, spaces and punctuation."
                 }
                 (submit("Change password"))

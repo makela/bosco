@@ -1797,7 +1797,7 @@ async fn customers_are_added_changed_and_deleted(db: PgPool) -> TestResult {
     )
     .await?;
     assert!(
-        page.contains(r#"<div class="text-red-500 text-xs italic" id="customer_firstName_error" lang="fi">Tämä kenttä vaaditaan</div>"#)
+        page.contains(r#"<div class="text-red-700 text-sm italic" id="customer_firstName_error" lang="fi">Tämä kenttä vaaditaan</div>"#)
     );
     assert!(page.contains("Postinumerossa on viisi numeroa"));
     let customers: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM customers")
@@ -1917,7 +1917,10 @@ async fn the_email_lists(db: PgPool) -> TestResult {
         .await?,
     )
     .await?;
-    assert!(delivery.contains("<p>x@example.com</p>"), "{delivery}");
+    assert!(
+        delivery.contains(r#"<p class="wrap-anywhere">x@example.com</p>"#),
+        "{delivery}"
+    );
     assert!(delivery.contains(r#"<option selected="selected">2026</option>"#));
     let none = text(
         send(
@@ -1930,7 +1933,7 @@ async fn the_email_lists(db: PgPool) -> TestResult {
         .await?,
     )
     .await?;
-    assert!(none.contains("<p></p>"));
+    assert!(none.contains(r#"<p class="wrap-anywhere"></p>"#));
     let newsletter = text(
         send(
             &app,
@@ -1943,7 +1946,9 @@ async fn the_email_lists(db: PgPool) -> TestResult {
     )
     .await?;
     assert!(
-        newsletter.contains("<p>vanha@example.com, x@example.com, ääni@example.fi</p>"),
+        newsletter.contains(
+            r#"<p class="wrap-anywhere">vanha@example.com, x@example.com, ääni@example.fi</p>"#
+        ),
         "{newsletter}"
     );
     assert!(newsletter.contains("Peru uutiskirjeen tilaus: /Unsubscribe"));
@@ -2842,7 +2847,7 @@ async fn everything_we_have_of_a_customer(db: PgPool) -> TestResult {
         page.contains("2 × Oliiviöljy (3 l), 50\u{a0}€ each"),
         "{page}"
     );
-    assert!(page.contains("<td>100\u{a0}€</td>"));
+    assert!(page.contains(">100\u{a0}€</td>"));
     assert!(page.contains("failed, ") && page.contains("no such address: eeva@example.com"));
     assert!(page.contains(&format!("{data}&amp;format=text")));
 
@@ -3122,10 +3127,15 @@ async fn the_lists_by_pickup_point(db: PgPool) -> TestResult {
             "{list}"
         );
         let emails = page(format!("/admin/EmailsForDeliveryInfo?pickupPoint={point}")).await?;
-        assert!(emails.contains(&format!("<p>{email}</p>")), "{emails}");
+        assert!(
+            emails.contains(&format!(r#"<p class="wrap-anywhere">{email}</p>"#)),
+            "{emails}"
+        );
     }
     let emails = page("/admin/EmailsForDeliveryInfo?pickupPoint=".to_string()).await?;
-    assert!(emails.contains("<p>aino@example.com, bertta@example.com, cecilia@example.com</p>"));
+    assert!(emails.contains(
+        r#"<p class="wrap-anywhere">aino@example.com, bertta@example.com, cecilia@example.com</p>"#
+    ));
 
     // A column for each point with orders that year
     let products = page("/admin/OrderedProducts".to_string()).await?;

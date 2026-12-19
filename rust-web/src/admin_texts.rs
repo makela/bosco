@@ -239,9 +239,9 @@ fn form(state: &AppState, kind: TextKind, text: &Published, editing: bool) -> Ma
         form method="POST" action=(action) class=(if editing { "edit-form" } else { "new-form" }) {
             div class="flex flex-col my-6 space-y-2" id={ "form-group-" (field) } {
                 label class="font-medium text-gray-700" for=(field) { "Text" }
-                textarea name="text" id=(field) class="focus:ring-blue-500 focus:border-blue-500 block w-full border-gray-300 rounded-md" disabled=[fixed.then_some("disabled")] { (text.text) }
+                textarea name="text" id=(field) class="focus:ring-blue-500 focus:border-blue-500 block w-full border-gray-500 rounded-md" disabled=[fixed.then_some("disabled")] { (text.text) }
                 @if fixed {
-                    p class="text-gray-600 text-xs italic" { "The demo's welcome text is fixed. You can still open and close ordering." }
+                    p class="text-gray-600 text-sm italic" { "The demo's welcome text is fixed. You can still open and close ordering." }
                 }
             }
             @if kind == TextKind::Welcome && !fixed { (picture_tools()) }
@@ -261,7 +261,7 @@ fn form(state: &AppState, kind: TextKind, text: &Published, editing: bool) -> Ma
                     }
                 }
             }
-            button class="bg-blue-500 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded" type="submit" {
+            button class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded" type="submit" {
                 @if editing { "Save" } @else { "Create " (n.one) }
             }
         }

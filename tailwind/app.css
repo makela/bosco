@@ -61,7 +61,7 @@ div.products {
 }
 div.product {
   @apply grid gap-x-4 items-center py-1;
-  grid-template-columns: 1fr 7rem;
+  grid-template-columns: minmax(0, 1fr) 7rem; /* not widened by a long word */
   grid-template-areas:
     "name quantity"
     "details quantity"
@@ -85,7 +85,7 @@ div.product .product-description {
 }
 @media (width >= 40rem) {
   div.product {
-    grid-template-columns: 1fr 9rem 5rem 8rem;
+    grid-template-columns: minmax(0, 1fr) 9rem 5rem 8rem;
     grid-template-areas:
       "name package price quantity"
       "description description description description";
@@ -102,14 +102,14 @@ table td span {
 }
 
 input[type=number] {
-  @apply w-20 sm:w-24 h-8 border-gray-300 rounded-md;
+  @apply w-20 sm:w-24 h-8 border-gray-500 rounded-md;
 }
 
 a.link {
   @apply ml-8;
 }
 input[type=submit], a.btn, button.btn {
-  @apply rounded-sm ml-8 px-4 py-2 bg-blue-500 text-white cursor-pointer;
+  @apply rounded-sm ml-8 px-4 py-2 bg-blue-600 text-white cursor-pointer;
 }
 
 table tr td input[type=submit] {
@@ -121,7 +121,7 @@ table tr.product-row {
 }
 
 input[type=text], input[type=email], input[type=password], input[type=search], input[type=checkbox], select {
-  @apply focus:ring-blue-500 focus:border-blue-500 border-gray-300 rounded-md;
+  @apply focus:ring-blue-500 focus:border-blue-500 border-gray-500 rounded-md;
 }
 
 input[type=text], input[type=email], input[type=password], input[type=search] {
@@ -150,10 +150,10 @@ fieldset {
 }
 
 a.back-button {
-  @apply text-red-500;
+  @apply text-red-600;
 }
 form input.back-button {
-  @apply bg-white text-red-500 float-none px-1 mx-0;
+  @apply bg-white text-red-600 float-none px-1 mx-0;
 }
 
 input.is-invalid {
@@ -161,7 +161,7 @@ input.is-invalid {
 }
 
 div.invalid-feedback {
-  @apply text-red-500;
+  @apply text-red-700;
 }
 
 div.unavailable-notice {
@@ -302,6 +302,12 @@ p.pictures {
   @apply max-w-4xl rounded-md border border-gray-300;
 }
 
+/* Links among grey text: a thin, faint underline tells them from it, solid
+   under the pointer */
+p.form-note a, .site-footer a {
+  @apply underline decoration-1 underline-offset-[0.2em] decoration-current/25 hover:decoration-current;
+}
+
 /* A quiet line above a public form's button, lined up with the fields */
 p.form-note {
   @apply px-0 text-sm text-gray-600;
@@ -315,7 +321,7 @@ p.form-note {
 }
 
 .site-footer a {
-  @apply text-gray-500 hover:text-blue-600 hover:underline;
+  @apply text-gray-500 hover:text-blue-600;
 }
 
 /* The field for bots only in public forms, see honeypotField. Off the page
