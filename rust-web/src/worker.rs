@@ -26,7 +26,7 @@ use uuid::Uuid;
 
 use crate::db;
 use crate::l10n::Locale;
-use crate::mail::{Addresses, newsletter, newsletter_confirmation, order_mail};
+use crate::mail::{Addresses, newsletter_confirmation, newsletter_mail, order_mail};
 use crate::newsletters;
 
 /// Tries of a job before it's left failed, IHP's default
@@ -308,7 +308,7 @@ impl Worker {
             tracing::info!("Emails are off for this instance: not sending a newsletter");
             Ok(())
         } else {
-            match newsletter(&self.addresses, self.locale, &self.site_url, &email) {
+            match newsletter_mail(&self.addresses, self.locale, &self.site_url, &email) {
                 Ok(message) => self.mailer.send(message).await,
                 Err(error) => Err(error),
             }

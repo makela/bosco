@@ -3,6 +3,8 @@
 //! time, which was checked side by side; here, what they are like.
 
 use bosco_web::demo_data::{reset, seed_for};
+use bosco_web::l10n::Locale;
+use bosco_web::newsletters;
 use jiff::Timestamp;
 use sqlx::PgPool;
 
@@ -33,7 +35,7 @@ async fn resets_the_demo(db: PgPool) -> TestResult {
         .execute(&db)
         .await?;
     let now: Timestamp = "2026-11-11T15:04:05Z".parse()?;
-    let orders = reset(&db, FIXTURES, seed_for(now), now).await?;
+    let orders = reset(&db, FIXTURES, Locale::Fi, seed_for(now), now).await?;
     assert!((100..130).contains(&orders), "{orders}");
     assert_eq!(
         count(&db, "SELECT COUNT(*) FROM orders").await?,
@@ -71,16 +73,32 @@ async fn resets_the_demo(db: PgPool) -> TestResult {
         5
     );
 
+    // A draft and a sent newsletter, whose emails went to the past's readers
+    let [draft, sent] = &newsletters::all(&db).await?[..] else {
+        panic!("two newsletters")
+    };
+    assert!(draft.sent_at.is_none() && sent.sent_at.is_some());
+    let progress = newsletters::progress(&db, sent.id).await?;
+    assert_eq!(
+        (progress.waiting, progress.failed, progress.left_through),
+        (0, 1, 2)
+    );
+    assert_eq!(
+        newsletters::reader_count(&db).await? as i64,
+        progress.sent + progress.failed - 2
+    );
+
     // Again, the same day: the same orders, replacing the others
     let before: Vec<String> =
         sqlx::query_scalar("SELECT email || ordered_at FROM orders JOIN customers ON customers.id = customer_id ORDER BY 1")
             .fetch_all(&db)
             .await?;
-    reset(&db, FIXTURES, seed_for(now), now).await?;
+    reset(&db, FIXTURES, Locale::Fi, seed_for(now), now).await?;
     let after: Vec<String> =
         sqlx::query_scalar("SELECT email || ordered_at FROM orders JOIN customers ON customers.id = customer_id ORDER BY 1")
             .fetch_all(&db)
             .await?;
     assert_eq!(before, after);
+    assert_eq!(newsletters::all(&db).await?.len(), 2);
     Ok(())
 }

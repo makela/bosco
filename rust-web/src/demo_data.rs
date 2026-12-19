@@ -16,6 +16,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::db::NewCustomer;
+use crate::l10n::Locale;
 use crate::views::DEMO_PAYMENT_DETAILS;
 
 /// The olive oils, four times as popular as the other products. By id, as
@@ -513,10 +514,108 @@ async fn insert_customer(tx: &mut sqlx::PgConnection, c: &DemoCustomer) -> sqlx:
     .await
 }
 
+/// Two newsletters to look at, as visitors can't write them: one sent ten
+/// days ago to all the readers, of whom one's email failed and two left
+/// through it, and a draft
+async fn example_newsletters(
+    tx: &mut sqlx::PgConnection,
+    locale: Locale,
+    now: Timestamp,
+) -> sqlx::Result<()> {
+    let [sent, draft] = match locale {
+        Locale::Fi => [
+            (
+                "Uuden sadon tilaukset ovat auki",
+                "Hei,\n\n**uuden sadon oliiviöljy** on tilattavissa. Tilaat sen meiltä kuten ennenkin:\n\n- valitse tuotteet [tilauslomakkeella](/NewOrder)\n- valitse noutopaikka\n- saat laskun sähköpostiisi\n\nTerveisin Bosco Falconeria",
+            ),
+            (
+                "Öljy on matkalla",
+                "Hei,\n\nkiitos tilauksista! Kerromme **toimituspäivän**, kun öljy on perillä.\n\nEhdit vielä [tilata lisää](/NewOrder).\n\nTerveisin Bosco Falconeria",
+            ),
+        ],
+        Locale::En => [
+            (
+                "Orders for the new harvest are open",
+                "Hello,\n\n**the new harvest's olive oil** can be ordered now. It works as before:\n\n- choose the products on the [order form](/NewOrder)\n- choose a pickup point\n- you get the invoice by email\n\nBest regards, Bosco Falconeria",
+            ),
+            (
+                "The oil is on its way",
+                "Hello,\n\nthank you for your orders! We'll tell the **delivery day** once the oil has arrived.\n\nThere's still time to [order more](/NewOrder).\n\nBest regards, Bosco Falconeria",
+            ),
+        ],
+        Locale::Fr => [
+            (
+                "Les commandes de la nouvelle récolte sont ouvertes",
+                "Bonjour,\n\n**l'huile d'olive de la nouvelle récolte** peut être commandée. Comme d'habitude\u{a0}:\n\n- choisissez les produits sur le [bon de commande](/NewOrder)\n- choisissez un point de retrait\n- vous recevez la facture par e-mail\n\nCordialement, Bosco Falconeria",
+            ),
+            (
+                "L'huile est en route",
+                "Bonjour,\n\nmerci pour vos commandes\u{a0}! Nous vous indiquerons le **jour de livraison** quand l'huile sera arrivée.\n\nVous pouvez encore [commander](/NewOrder).\n\nCordialement, Bosco Falconeria",
+            ),
+        ],
+    };
+    let sent_at = now - days(10);
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO newsletters (subject, text, created_at, last_modified_at, sent_at)
+         VALUES ($1, $2, $3, $3, $3) RETURNING id",
+    )
+    .bind(sent.0)
+    .bind(sent.1)
+    .bind(sent_at.to_sqlx())
+    .fetch_one(&mut *tx)
+    .await?;
+    let mut readers = crate::newsletters::readers_in(tx).await?;
+    readers.sort();
+    for (i, email) in readers.iter().enumerate() {
+        let failed = i == 2;
+        let left = i == 0 || i == 1;
+        // As the worker sends them, 36 seconds apart
+        let at = sent_at + SignedDuration::from_secs(36 * i as i64);
+        sqlx::query(
+            "INSERT INTO newsletter_emails
+                 (newsletter_id, email, created_at, tried_at, sent_at, attempts, last_error, left_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        )
+        .bind(id)
+        .bind(email)
+        .bind(sent_at.to_sqlx())
+        .bind(at.to_sqlx())
+        .bind((!failed).then_some(at.to_sqlx()))
+        .bind(if failed {
+            crate::newsletters::MAX_ATTEMPTS
+        } else {
+            1
+        })
+        .bind(failed.then_some("permanent error (550): no such mailbox"))
+        .bind(left.then_some((at + SignedDuration::from_hours(3)).to_sqlx()))
+        .execute(&mut *tx)
+        .await?;
+        if left {
+            crate::db::unsubscribe_in(tx, email).await?;
+        }
+    }
+    sqlx::query(
+        "INSERT INTO newsletters (subject, text, created_at, last_modified_at)
+         VALUES ($1, $2, $3, $3)",
+    )
+    .bind(draft.0)
+    .bind(draft.1)
+    .bind(now.to_sqlx())
+    .execute(tx)
+    .await
+    .map(drop)
+}
+
 /// Empties the demo's data and fills it again, in one transaction. Logins
 /// are kept, so whoever is logged in stays logged in. Returns the number of
 /// orders made.
-pub async fn reset(db: &PgPool, fixtures: &str, seed: u64, now: Timestamp) -> sqlx::Result<usize> {
+pub async fn reset(
+    db: &PgPool,
+    fixtures: &str,
+    locale: Locale,
+    seed: u64,
+    now: Timestamp,
+) -> sqlx::Result<usize> {
     let mut tx = db.begin().await?;
     // Children before parents, for the foreign keys
     for sql in [
@@ -590,6 +689,7 @@ pub async fn reset(db: &PgPool, fixtures: &str, seed: u64, now: Timestamp) -> sq
     for subscriber in newsletter_subscribers() {
         insert_customer(&mut tx, &subscriber).await?;
     }
+    example_newsletters(&mut tx, locale, now).await?;
     tx.commit().await?;
     Ok(orders.len())
 }

@@ -296,6 +296,10 @@ oneself as a test. Sending it makes an email for every reader
   The sending can be stopped and continued. A sent newsletter can't be
   changed, only copied into a new draft.
 
+*See the email* shows it as the reader gets it. A demo has an example of a
+sent newsletter and of a draft, which can be looked at but not changed or
+sent.
+
 Each email has its own link to `baseUrl`/LeaveNewsletter, whose page has a
 button to leave the newsletter. Its headers give the same address to the mail
 program's own button (RFC 8058). Nothing tells who opened the email.

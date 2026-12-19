@@ -30,7 +30,7 @@ const CREATE: &str = "/admin/CreateNewsletter";
 type Params = Vec<(String, String)>;
 type Fields = std::result::Result<Form<Params>, FormRejection>;
 
-const DEMO_REFUSAL: &str = "The demo sends no emails, so newsletters can't be written in it";
+const DEMO_REFUSAL: &str = "The demo sends no emails, and its newsletters can't be changed";
 const ALREADY_SENT: &str = "The newsletter has been sent, so it can't be changed any more";
 
 fn path(action: &str, id: Uuid) -> String {
@@ -53,7 +53,8 @@ async fn require(
     admin::require_permission(state, headers, uri, Permission::SendNewsletters).await
 }
 
-/// As `require`, for what a demo refuses: everything but looking
+/// As `require`, for what a demo refuses: everything but looking. Back to
+/// the newsletter's page, or the list.
 async fn require_change(
     state: &AppState,
     headers: &HeaderMap,
@@ -65,10 +66,15 @@ async fn require_change(
     };
     if state.site.demo {
         session.set_text(FLASH_ERROR, DEMO_REFUSAL);
+        let id = crate::query::items(uri.query())
+            .into_iter()
+            .find(|(key, _)| key == "newsletterId")
+            .and_then(|(_, id)| Uuid::parse_str(&id?).ok());
+        let back = id.map_or_else(|| LIST.to_string(), |id| path("Show", id));
         return Ok(Err(admin::with_session(
             state,
             &session,
-            admin::found(LIST),
+            admin::found(&back),
         )));
     }
     Ok(Ok((user, session)))
@@ -381,6 +387,10 @@ fn button(action: &str, id: Uuid, label: &str) -> Markup {
     }
 }
 
+fn email_link(id: Uuid) -> Markup {
+    html! { a class="btn-small" href=(path("Email", id)) { "See the email" } }
+}
+
 /// The site sends no emails (a test site)
 fn emails_off(state: &AppState) -> Markup {
     html! {
@@ -436,11 +446,10 @@ async fn show(
                     }
                 }
             }
-            @if !demo {
-                div.order-steps {
-                    (button("Test", id, &format!("Send a test to {}", user.email)))
-                    a class="btn-small" href=(path("Send", id)) { "Send to the readers…" }
-                }
+            div.order-steps {
+                (email_link(id))
+                (button("Test", id, &format!("Send a test to {}", user.email)))
+                a class="btn-small" href=(path("Send", id)) { "Send to the readers…" }
             }
         }
         h1 class="mt-8 clear-both" { (newsletter.subject) }
@@ -480,13 +489,12 @@ async fn sending(state: &AppState, newsletter: &Newsletter) -> Result<Markup> {
                 }
             }
         }
-        @if !state.site.demo {
-            div.order-steps {
-                @if waiting > 0 && stopped { (button("Resume", id, "Go on sending")) }
-                @if waiting > 0 && !stopped { (button("Stop", id, "Stop sending")) }
-                @if failed > 0 && !failures.is_empty() { (button("Retry", id, "Try the failed ones again")) }
-                (button("Copy", id, "Copy into a new draft"))
-            }
+        div.order-steps {
+            (email_link(id))
+            @if waiting > 0 && stopped { (button("Resume", id, "Go on sending")) }
+            @if waiting > 0 && !stopped { (button("Stop", id, "Stop sending")) }
+            @if failed > 0 && !failures.is_empty() { (button("Retry", id, "Try the failed ones again")) }
+            (button("Copy", id, "Copy into a new draft"))
         }
         @if !failures.is_empty() {
             h2 class="text-lg font-semibold mt-6 mb-2" { "Not delivered" }
@@ -504,6 +512,50 @@ async fn sending(state: &AppState, newsletter: &Newsletter) -> Result<Markup> {
             }
         }
     })
+}
+
+/// The email as its reader gets it. In a frame of its own, so that the site's
+/// stylesheet doesn't change it, and where its links do nothing: the
+/// unsubscribe link has no one's code.
+async fn email(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    uri: Uri,
+    Query(params): Query<Params>,
+) -> Result<Response> {
+    let (_, session) = match require(&state, &headers, &uri).await? {
+        Ok(found) => found,
+        Err(response) => return Ok(response),
+    };
+    let newsletter = match find(&state, &headers, &params).await? {
+        Ok(newsletter) => newsletter,
+        Err(response) => return Ok(response),
+    };
+    let site = &state.site;
+    let base = site.base_url.as_deref().unwrap_or_default();
+    let (plain, email) = crate::mail::newsletter(site.locale, base, Uuid::nil(), &newsletter.text);
+    let document = format!(
+        "<!DOCTYPE html><meta charset=\"utf-8\"><base target=\"_blank\">\
+         <body style=\"margin: 16px; font-family: sans-serif\">{email}"
+    );
+    let show = path("Show", newsletter.id);
+    let content = html! {
+        (admin::breadcrumb(&[
+            Crumb::link("Home", admin::WELCOME),
+            Crumb::link("Newsletters", LIST),
+            Crumb::link(&newsletter.subject, &show),
+            Crumb::text("The email"),
+        ]))
+        p class="my-4" { "Subject: " strong { (newsletter.subject) } }
+        iframe class="email-view" title="The email" sandbox="" srcdoc=(document) {}
+        p class="my-4 text-gray-600 text-sm" {
+            "Mail programs differ a little in how they show it. The links do nothing here; in the email, each reader has an unsubscribe link of their own."
+        }
+        h2 class="text-lg font-semibold mt-6 mb-2" { "As plain text" }
+        p { "For mail programs that don't show formatted emails:" }
+        pre class="my-4 px-4 text-sm whitespace-pre-wrap wrap-anywhere" { (plain) }
+    };
+    Ok(admin::page(&state, session, &content))
 }
 
 /// Emails the draft to the one who asks
@@ -531,8 +583,13 @@ async fn confirm(
     uri: Uri,
     Query(params): Query<Params>,
 ) -> Result<Response> {
-    let (newsletter, _, session) = match find_to_change(&state, &headers, &uri, &params).await? {
+    // A demo shows this page too, and refuses its button
+    let (_, session) = match require(&state, &headers, &uri).await? {
         Ok(found) => found,
+        Err(response) => return Ok(response),
+    };
+    let newsletter = match find(&state, &headers, &params).await? {
+        Ok(newsletter) => newsletter,
         Err(response) => return Ok(response),
     };
     let show = path("Show", newsletter.id);
@@ -696,6 +753,7 @@ pub fn routes(router: axum::Router<Arc<AppState>>) -> axum::Router<Arc<AppState>
             "/admin/DeleteNewsletter",
             delete_(delete).post(delete_by_post),
         )
+        .route("/admin/EmailNewsletter", get(email).post(email))
         .route("/admin/TestNewsletter", post(test))
         .route("/admin/SendNewsletter", get(confirm).post(start))
         .route("/admin/StopNewsletter", post(stop))

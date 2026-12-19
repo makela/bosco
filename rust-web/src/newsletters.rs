@@ -111,7 +111,7 @@ pub async fn delete(db: &PgPool, id: Uuid) -> sqlx::Result<bool> {
 
 /// The addresses the newsletter goes to: each once, as each order saves the
 /// customer again, compared as everywhere (`db::same_email`)
-async fn readers_in(conn: &mut PgConnection) -> sqlx::Result<Vec<String>> {
+pub(crate) async fn readers_in(conn: &mut PgConnection) -> sqlx::Result<Vec<String>> {
     let emails: Vec<String> = sqlx::query_scalar(
         "SELECT email FROM customers WHERE subscribed_at IS NOT NULL ORDER BY subscribed_at, id",
     )

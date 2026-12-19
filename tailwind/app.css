@@ -239,6 +239,11 @@ a.btn-small.danger, button.btn-small.danger, input[type=submit].btn-small.danger
   @apply float-none;
 }
 
+/* A newsletter's email as its reader sees it */
+iframe.email-view {
+  @apply block h-[36rem] max-h-[80vh] w-full max-w-3xl rounded-md border border-gray-300 bg-white;
+}
+
 /* The front page's order button and newsletter link in one row, lined up
    with the welcome text */
 .front-actions {

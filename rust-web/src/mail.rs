@@ -124,29 +124,20 @@ pub fn newsletter_confirmation(
         .map_err(|e| e.to_string())
 }
 
-/// A newsletter's email to one reader, with the link only theirs to leave the
-/// newsletter: at the end, and in the headers for the mail program's own
-/// button (RFC 2369 and 8058). Pictures are shown from the site.
+/// A newsletter's email as its reader sees it, in plain text and HTML, with
+/// the unsubscribe link of `code`. The admin shows it too.
 pub fn newsletter(
-    addresses: &Addresses,
     locale: Locale,
     site_url: &str,
-    email: &crate::newsletters::DueEmail,
-) -> Result<Message, String> {
+    code: uuid::Uuid,
+    text: &str,
+) -> (String, String) {
     let t = |text: Text| text.text(locale);
     let base = site_url.trim_end_matches('/');
-    let link = format!("{base}{}?code={}", crate::LEAVE, email.id);
-    let to = Mailbox::new(
-        None,
-        email
-            .email
-            .trim()
-            .parse()
-            .map_err(|e| format!("not an address: {e}"))?,
-    );
+    let link = leave_link(base, code);
     let html = html! {
         div style="max-width: 40em" {
-            (newsletter_text(base, &email.text))
+            (newsletter_text(base, text))
             hr style="margin-top: 2em";
             p style="font-size: 14px; color: #595959" {
                 (t(Text::NewsletterReason)) " "
@@ -157,9 +148,39 @@ pub fn newsletter(
     // The text as it was written, with the pictures' full addresses
     let plain = format!(
         "{}\n\n-- \n{}\n{}: {link}\n",
-        email.text.trim().replace("](/", &format!("]({base}/")),
+        text.trim().replace("](/", &format!("]({base}/")),
         t(Text::NewsletterReason),
         t(Text::Unsubscribe),
+    );
+    (plain, html.into_string())
+}
+
+fn leave_link(site_url: &str, code: uuid::Uuid) -> String {
+    format!(
+        "{}{}?code={code}",
+        site_url.trim_end_matches('/'),
+        crate::LEAVE
+    )
+}
+
+/// A newsletter's email to one reader, with the link only theirs to leave the
+/// newsletter: at the end, and in the headers for the mail program's own
+/// button (RFC 2369 and 8058). Pictures are shown from the site.
+pub fn newsletter_mail(
+    addresses: &Addresses,
+    locale: Locale,
+    site_url: &str,
+    email: &crate::newsletters::DueEmail,
+) -> Result<Message, String> {
+    let link = leave_link(site_url, email.id);
+    let (plain, html) = newsletter(locale, site_url, email.id, &email.text);
+    let to = Mailbox::new(
+        None,
+        email
+            .email
+            .trim()
+            .parse()
+            .map_err(|e| format!("not an address: {e}"))?,
     );
     let header =
         |name, value: String| HeaderValue::new(HeaderName::new_from_ascii_str(name), value);
@@ -176,7 +197,7 @@ pub fn newsletter(
             "List-Unsubscribe-Post",
             "List-Unsubscribe=One-Click".to_string(),
         ))
-        .multipart(MultiPart::alternative_plain_html(plain, html.into_string()))
+        .multipart(MultiPart::alternative_plain_html(plain, html))
         .map_err(|e| e.to_string())
 }
 

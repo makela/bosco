@@ -3991,6 +3991,59 @@ async fn newsletters_are_not_for_deliverers_nor_written_in_a_demo(db: PgPool) ->
         .fetch_one(&db)
         .await?;
     assert_eq!(count, 0);
+
+    // Its examples can be looked at, but their buttons do nothing
+    readers(&db, &["anna@example.com"]).await?;
+    let id = bosco_web::newsletters::create(&db, "Sato", "Hei").await?;
+    let show = format!("/admin/ShowNewsletter?newsletterId={id}");
+    for action in ["Show", "Email", "Send"] {
+        let uri = format!("/admin/{action}Newsletter?newsletterId={id}");
+        let response = send(&demo, Method::GET, &uri, &boss, &[]).await?;
+        assert_eq!(response.status(), StatusCode::OK, "{action}");
+    }
+    let page = text(
+        send(
+            &demo,
+            Method::GET,
+            &format!("/admin/SendNewsletter?newsletterId={id}"),
+            &boss,
+            &[],
+        )
+        .await?,
+    )
+    .await?;
+    let form = [("seen", seen(&page))];
+    for action in ["Test", "Send", "Stop", "Resume", "Retry", "Copy", "Update"] {
+        let uri = format!("/admin/{action}Newsletter?newsletterId={id}");
+        let response = send(&demo, Method::POST, &uri, &boss, &form).await?;
+        assert_eq!(location(&response), show, "{action}");
+    }
+    let (count, emails): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM newsletters), (SELECT count(*) FROM newsletter_emails)",
+    )
+    .fetch_one(&db)
+    .await?;
+    assert_eq!((count, emails), (1, 0));
+    let sent = bosco_web::newsletters::find(&db, id).await?.ok_or("none")?;
+    assert!(sent.sent_at.is_none());
+    Ok(())
+}
+
+/// The email's view: what is sent, where no link is anyone's and nothing
+/// written can run
+#[sqlx::test(migrations = false)]
+async fn the_email_can_be_seen_before_sending(db: PgPool) -> TestResult {
+    let boss = admin(&db).await?;
+    let app = site(db.clone(), false);
+    let session = logged_in(&db, boss).await?;
+    let written = "Hei **lukija** \"><script>alert(1)</script>";
+    let id = bosco_web::newsletters::create(&db, "Sato", written).await?;
+    let uri = format!("/admin/EmailNewsletter?newsletterId={id}");
+    let page = text(send(&app, Method::GET, &uri, &session, &[]).await?).await?;
+    assert!(page.contains(r#"sandbox="" srcdoc=""#), "{page}");
+    assert!(page.contains("&lt;strong&gt;lukija&lt;/strong&gt;"));
+    assert!(page.contains("Peru uutiskirjeen tilaus: /LeaveNewsletter?code=00000000-"));
+    assert!(!page.contains("<script>alert"), "{page}");
     Ok(())
 }
 
