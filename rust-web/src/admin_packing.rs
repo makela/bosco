@@ -114,7 +114,10 @@ fn point_section(
                                 div.packing-products {
                                     div {
                                         @for (p, count) in catalog.totals(&[order]) {
-                                            div.packing-line { strong { (count) } " × " (product(p)) }
+                                            div.packing-line {
+                                                    div { strong { (count) } " × " }
+                                                    div { (product(p)) }
+                                                }
                                         }
                                     }
                                     @if delivers.has(order.pickup_point_id) { (mark_buttons(order)) }

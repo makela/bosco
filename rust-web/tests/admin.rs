@@ -3426,9 +3426,12 @@ async fn the_packing_list(db: PgPool) -> TestResult {
         ainos.contains("Aino Aalto") && ainos.contains("<div>040</div>"),
         "{ainos}"
     );
-    assert!(ainos.contains("<strong>3</strong> × Oil (1 l)"), "{ainos}");
     assert!(
-        berttas.contains("<strong>2</strong> × Oil (1 l)"),
+        ainos.contains("<strong>3</strong> × </div><div>Oil (1 l)</div>"),
+        "{ainos}"
+    );
+    assert!(
+        berttas.contains("<strong>2</strong> × </div><div>Oil (1 l)</div>"),
         "{berttas}"
     );
     assert!(!ainos.contains("Not paid") && berttas.contains("Not paid: "));

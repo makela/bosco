@@ -352,9 +352,10 @@ p.form-note {
   @apply hidden w-16;
 }
 
-/* A long product's next lines are in from its number */
+/* A long product's lines are all beside its number */
 .packing-line {
-  @apply pl-6 -indent-6;
+  @apply grid gap-x-1;
+  grid-template-columns: auto minmax(0, 1fr);
 }
 
 .packing-orders th:first-child {
@@ -365,14 +366,14 @@ p.form-note {
   @apply font-semibold text-red-700;
 }
 
-/* An order's products, and the button to mark it delivered: beside them, or
-   on a phone under them */
+/* An order's products, and the button to mark it delivered: beside them
+   where there's room for both, or else under them */
 .packing-products {
-  @apply flex flex-col gap-x-4 gap-y-2 sm:flex-row sm:items-start sm:justify-between;
+  @apply flex flex-col gap-x-4 gap-y-2 lg:flex-row lg:items-start lg:justify-between;
 }
 
 .packing-mark {
-  @apply flex flex-wrap items-center gap-2 sm:w-48 sm:shrink-0 sm:justify-end;
+  @apply flex flex-wrap items-center gap-2 lg:w-48 lg:shrink-0 lg:justify-end;
 }
 
 .packing-mark form {
@@ -388,7 +389,7 @@ p.form-note {
 }
 
 .packing-mark [role=status].packing-wrong {
-  @apply w-full text-red-700 sm:text-right;
+  @apply w-full text-red-700 lg:text-right;
 }
 
 .packing-mark input:disabled {
