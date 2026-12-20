@@ -1067,7 +1067,6 @@ mod tests {
             reverse_name: db::words(&[last, first]).to_lowercase(),
             billing_name: billing.into(),
             city: String::new(),
-            phone: String::new(),
             pickup_point_id: None,
             price,
         }

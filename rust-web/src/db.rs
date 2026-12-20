@@ -724,7 +724,6 @@ pub struct ListedOrder {
     pub reverse_name: String,
     pub billing_name: String,
     pub city: String,
-    pub phone: String,
     pub pickup_point_id: Option<Uuid>,
     /// The sum of its lines, in cents
     pub price: i64,
@@ -750,7 +749,7 @@ pub async fn orders_of_year(
     let (anywhere, point) = at.binds();
     sqlx::query_as(
         "SELECT orders.id, ordered_at, invoiced_at, paid_at, delivered_at,
-                first_name, last_name, reverse_name, billing_name, city, phone,
+                first_name, last_name, reverse_name, billing_name, city,
                 pickup_point_id,
                 COALESCE((SELECT SUM(unit_price::int8 * quantity) FROM ordered_products
                           WHERE order_id = orders.id), 0)::int8 AS price

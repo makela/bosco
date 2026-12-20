@@ -105,7 +105,6 @@ fn point_section(
                             td.normal {
                                 strong { (db::words(&[&order.first_name, &order.last_name])) }
                                 @if !order.billing_name.is_empty() { div { (order.billing_name) } }
-                                div { (order.phone) }
                                 @if order.paid_at.is_none() {
                                     div.packing-unpaid { "Not paid: " (money(locale, order.price)) }
                                 }

@@ -3423,7 +3423,7 @@ async fn the_packing_list(db: PgPool) -> TestResult {
     // By name, with what each gets, and who hasn't paid
     let (ainos, berttas) = orders.split_once("Bertta Aalto").ok_or("no Bertta")?;
     assert!(
-        ainos.contains("Aino Aalto") && ainos.contains("<div>040</div>"),
+        ainos.contains("Aino Aalto") && !page.contains("040"),
         "{ainos}"
     );
     assert!(
