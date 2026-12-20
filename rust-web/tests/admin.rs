@@ -3409,8 +3409,14 @@ async fn the_packing_list(db: PgPool) -> TestResult {
         at_helsinki.contains("<h2>Helsinki: 2 orders</h2>"),
         "{page}"
     );
-    assert!(at_turku.contains("<h2>Turku: 1 order</h2>") && at_turku.contains("Dora Aalto"));
-    assert!(not_chosen.contains("not chosen: 1 order") && not_chosen.contains("Cecilia Aalto"));
+    assert!(
+        at_turku.contains("<h2>Turku: 1 order</h2>")
+            && at_turku.contains("<strong>Aalto, Dora</strong>")
+    );
+    assert!(
+        not_chosen.contains("not chosen: 1 order")
+            && not_chosen.contains("<strong>Aalto, Cecilia</strong>")
+    );
     for gone in ["Eeva", "Fanni", "Greta"] {
         assert!(!page.contains(gone), "{gone}");
     }
@@ -3421,9 +3427,11 @@ async fn the_packing_list(db: PgPool) -> TestResult {
         "{totals}"
     );
     // By name, with what each gets, and who hasn't paid
-    let (ainos, berttas) = orders.split_once("Bertta Aalto").ok_or("no Bertta")?;
+    let (ainos, berttas) = orders
+        .split_once("<strong>Aalto, Bertta</strong>")
+        .ok_or("no Bertta")?;
     assert!(
-        ainos.contains("Aino Aalto") && !page.contains("040"),
+        ainos.contains("<strong>Aalto, Aino</strong>") && !page.contains("040"),
         "{ainos}"
     );
     assert!(

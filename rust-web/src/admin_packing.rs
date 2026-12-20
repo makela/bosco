@@ -53,6 +53,16 @@ fn product(product: &Product) -> String {
     format!("{} ({})", product.name, product.package)
 }
 
+/// "Aalto, Aino": the list is in this order, so a name is quick to find
+fn last_name_first(order: &ListedOrder) -> String {
+    [&order.last_name, &order.first_name]
+        .map(|name| name.trim())
+        .into_iter()
+        .filter(|name| !name.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn count(orders: usize) -> String {
     format!("{orders} {}", if orders == 1 { "order" } else { "orders" })
 }
@@ -103,7 +113,7 @@ fn point_section(
                     @for order in orders {
                         tr {
                             td.normal {
-                                strong { (db::words(&[&order.first_name, &order.last_name])) }
+                                strong { (last_name_first(order)) }
                                 @if !order.billing_name.is_empty() { div { (order.billing_name) } }
                                 @if order.paid_at.is_none() {
                                     div.packing-unpaid { "Not paid: " (money(locale, order.price)) }
