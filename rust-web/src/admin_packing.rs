@@ -1,7 +1,8 @@
 //! The packing list, `/admin/PackingList`: the year's orders still to be
 //! delivered, for each pickup point on a page of its own when printed. First
 //! how many of each product the point needs, then who gets what. A deliverer
-//! sees only their own points' orders, as in the order list.
+//! sees only their own points' orders, as in the order list, and marks them
+//! delivered on it, staying at the same place.
 
 use std::sync::Arc;
 
@@ -14,7 +15,7 @@ use uuid::Uuid;
 
 use crate::admin::{self, Crumb};
 use crate::admin_orders::{self, Filter, OrderBy, arrange, date_time, point_select, year_select};
-use crate::db::{self, ListedOrder, PickupPoint, Producer, Product, ProductCounts, Reach};
+use crate::db::{self, AtPoint, ListedOrder, PickupPoint, Producer, Product, ProductCounts, Reach};
 use crate::l10n::Locale;
 use crate::permission::Permission;
 use crate::views::money;
@@ -56,11 +57,33 @@ fn count(orders: usize) -> String {
     format!("{orders} {}", if orders == 1 { "order" } else { "orders" })
 }
 
+/// Marks the order delivered, or not after all, in its row: the script sends
+/// the forms and shows the other one. Without it they lead to the order's
+/// page, which has both too.
+fn mark_buttons(order: &ListedOrder) -> Markup {
+    let name = db::words(&[&order.first_name, &order.last_name]);
+    let button = |action: &str, label: &str, hidden: bool| {
+        html! {
+            form method="POST" action={ "/admin/" (action) "?orderId=" (order.id) } hidden[hidden] {
+                input type="submit" class="btn-small" value=(label) aria-label={ (label) ": " (name) };
+            }
+        }
+    };
+    html! {
+        div.packing-mark.js-packing-mark {
+            (button("UpdateDeliverOrder", "Mark as delivered", false))
+            span role="status" {}
+            (button("UpdateUndeliverOrder", "Undo", true))
+        }
+    }
+}
+
 /// One pickup point's orders: what to take there, and who gets what
 fn point_section(
     name: Option<&str>,
     orders: &[&ListedOrder],
     catalog: &Catalog,
+    delivers: &Reach,
     locale: Locale,
 ) -> Markup {
     html! {
@@ -88,8 +111,13 @@ fn point_section(
                                 }
                             }
                             td.normal {
-                                @for (p, count) in catalog.totals(&[order]) {
-                                    div.packing-line { strong { (count) } " × " (product(p)) }
+                                div.packing-products {
+                                    div {
+                                        @for (p, count) in catalog.totals(&[order]) {
+                                            div.packing-line { strong { (count) } " × " (product(p)) }
+                                        }
+                                    }
+                                    @if delivers.has(order.pickup_point_id) { (mark_buttons(order)) }
                                 }
                             }
                             // To tick on paper
@@ -147,27 +175,49 @@ pub async fn packing_list(
         producers,
         products,
     };
+    // Those whose orders they may mark
+    let delivers = if user.roles.can(Permission::MarkDelivered) {
+        db::delivers(&state.db, &user).await?
+    } else {
+        Reach::Points(Vec::new())
+    };
     let content = list(
         &state,
-        &filter,
-        (years, year),
-        &points,
-        &orders,
-        &catalog,
-        sees == Reach::All,
+        &ListView {
+            year,
+            years,
+            at: filter.at,
+            points: &points,
+            orders: &orders,
+            catalog: &catalog,
+            every_order: sees == Reach::All,
+            delivers: &delivers,
+        },
     );
     Ok(admin::page(&state, session, &content))
 }
 
-fn list(
-    state: &AppState,
-    filter: &Filter,
-    (years, year): (std::ops::RangeInclusive<i32>, i32),
-    points: &[PickupPoint],
-    orders: &[ListedOrder],
-    catalog: &Catalog,
+struct ListView<'a> {
+    year: i32,
+    years: std::ops::RangeInclusive<i32>,
+    at: AtPoint,
+    /// Those whose orders the user sees, also closed ones
+    points: &'a [PickupPoint],
+    orders: &'a [ListedOrder],
+    catalog: &'a Catalog,
+    /// Not only those of the user's points
     every_order: bool,
-) -> Markup {
+    /// Those the user may mark delivered
+    delivers: &'a Reach,
+}
+
+fn list(state: &AppState, view: &ListView) -> Markup {
+    let ListView {
+        year,
+        points,
+        orders,
+        ..
+    } = view;
     let at = |point: Option<Uuid>| -> Vec<&ListedOrder> {
         orders
             .iter()
@@ -188,8 +238,8 @@ fn list(
         div.no-print {
             (admin::breadcrumb(&[Crumb::link("Home", admin::WELCOME), Crumb::text("Packing list")]))
             form method="GET" action=(PATH) {
-                (year_select(years, year))
-                (point_select(points, filter.at, every_order))
+                (year_select(view.years.clone(), *year))
+                (point_select(points, view.at, view.every_order))
             }
         }
         p {
@@ -203,7 +253,7 @@ fn list(
             }
         }
         @for (name, orders) in &sections {
-            (point_section(*name, orders, catalog, state.site.locale))
+            (point_section(*name, orders, view.catalog, view.delivers, state.site.locale))
         }
     }
 }

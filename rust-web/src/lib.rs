@@ -879,6 +879,10 @@ pub fn app(state: Arc<AppState>) -> Router {
             post(admin_orders::mark_delivered).patch(admin_orders::mark_delivered),
         )
         .route(
+            "/admin/UpdateUndeliverOrder",
+            post(admin_orders::mark_undelivered).patch(admin_orders::mark_undelivered),
+        )
+        .route(
             "/admin/UpdateSendInvoiceOrder",
             post(admin_orders::send_invoice).patch(admin_orders::send_invoice),
         )

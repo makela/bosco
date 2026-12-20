@@ -248,7 +248,9 @@ and instructions, which the order form, the invoice and its email show.
 - *Packing list* has the orders not delivered yet, for each point: how many
   of each product to take there, then who gets what, with a phone number, a
   box to tick and a note of those not paid. Printed, each point starts a new
-  page. Deliverers see it too, of their own points.
+  page. Deliverers see it too, of their own points, and mark the orders
+  delivered on it as they hand them over, with an undo beside it; the
+  order's own page has an undo as well, for later.
 - A point's deliverers are ticked on its page, of the logins with the
   deliverer role. They see, take and mark delivered only their own points'
   orders, and a deliverer without a point sees none. While no point has a

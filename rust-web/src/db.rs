@@ -814,6 +814,8 @@ pub enum Step {
     Invoiced,
     Paid,
     Delivered,
+    /// Delivered by mistake: takes the mark away
+    Undelivered,
     Cancelled,
 }
 
@@ -842,6 +844,10 @@ pub async fn mark(db: &PgPool, order_id: Uuid, step: Step) -> sqlx::Result<Marke
         Step::Delivered => {
             "UPDATE orders SET delivered_at = NOW()
              WHERE id = $1 AND delivered_at IS NULL AND cancelled_at IS NULL"
+        }
+        Step::Undelivered => {
+            "UPDATE orders SET delivered_at = NULL
+             WHERE id = $1 AND delivered_at IS NOT NULL AND cancelled_at IS NULL"
         }
         Step::Cancelled => {
             "UPDATE orders SET cancelled_at = NOW()

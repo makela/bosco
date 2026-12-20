@@ -477,6 +477,9 @@ fn order_page(state: &AppState, view: &OrderView) -> Markup {
                 @if view.can_deliver && order.delivered_at.is_none() {
                     (button("UpdateDeliverOrder", "Mark as delivered"))
                 }
+                @if view.can_deliver && order.delivered_at.is_some() {
+                    (button("UpdateUndeliverOrder", "Mark as not delivered"))
+                }
                 @if manage && order.paid_at.is_none() {
                     a href={ "/admin/DeleteCancelOrder?orderId=" (id) } class="js-delete btn-small danger" { "Cancel order" }
                 }
@@ -540,6 +543,10 @@ fn referer_path(headers: &HeaderMap) -> Option<String> {
     path.starts_with('/').then(|| path.to_string())
 }
 
+/// Sent by the packing list's script, which shows the result itself: the
+/// answer is a 204, or what went wrong as text, instead of the next page
+const IN_PLACE: &str = "x-in-place";
+
 /// One of the buttons: the user may do it, the order is marked, and the
 /// next page says so
 async fn step(
@@ -553,7 +560,7 @@ async fn step(
         return Ok(bad_request());
     };
     let permission = match step {
-        Step::Delivered => Permission::MarkDelivered,
+        Step::Delivered | Step::Undelivered => Permission::MarkDelivered,
         _ => Permission::ManageOrders,
     };
     let (user, mut session) =
@@ -561,7 +568,7 @@ async fn step(
             Ok(found) => found,
             Err(response) => return Ok(response),
         };
-    if step == Step::Delivered {
+    if matches!(step, Step::Delivered | Step::Undelivered) {
         let Some(point) = db::point_of_order(&state.db, id).await? else {
             return Ok(crate::not_found(State(state), headers).await);
         };
@@ -578,8 +585,12 @@ async fn step(
                 Step::Invoiced => "The order is already invoiced, or cancelled",
                 Step::Paid => "The order is already paid, or cancelled",
                 Step::Delivered => "The order is already delivered, or cancelled",
+                Step::Undelivered => "The order isn't marked as delivered, or it's cancelled",
                 Step::Cancelled => "The order is already cancelled, or paid and so not cancelled",
             };
+            if headers.contains_key(IN_PLACE) {
+                return Ok((StatusCode::CONFLICT, why).into_response());
+            }
             session.set_text(FLASH_ERROR, why);
             return Ok(admin::with_session(
                 &state,
@@ -589,6 +600,9 @@ async fn step(
         }
     }
     tracing::info!(user = %user.id, order = %id, ?step, "marked the order");
+    if headers.contains_key(IN_PLACE) {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    }
     let (message, to) = match step {
         Step::Invoiced => ("Order invoiced", show_path(id)),
         // Back to the list as it was, or to the order's page
@@ -597,6 +611,7 @@ async fn step(
             referer_path(&headers).unwrap_or_else(|| "/admin/Orders".to_string()),
         ),
         Step::Delivered => ("Order delivered", show_path(id)),
+        Step::Undelivered => ("Order marked as not delivered", show_path(id)),
         Step::Cancelled => ("Order cancelled", "/admin/Orders".to_string()),
     };
     session.set_text(FLASH_SUCCESS, message);
@@ -628,6 +643,15 @@ pub async fn mark_delivered(
     Query(params): Query<Vec<(String, String)>>,
 ) -> Result<Response> {
     step(state, headers, uri, &params, Step::Delivered).await
+}
+
+pub async fn mark_undelivered(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    uri: Uri,
+    Query(params): Query<Vec<(String, String)>>,
+) -> Result<Response> {
+    step(state, headers, uri, &params, Step::Undelivered).await
 }
 
 /// Cancelling is a DELETE, which the order page's link sends as a POST

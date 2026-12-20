@@ -42,6 +42,61 @@ document.addEventListener('DOMContentLoaded', function () {
     });
 });
 
+// The packing list's "Mark as delivered" and "Undo": sent without leaving
+// the page, so that the list stays where it is under one's thumb. The order
+// is gone from it the next time it's opened.
+document.addEventListener('DOMContentLoaded', function () {
+    document.querySelectorAll('.js-packing-mark').forEach(function (part) {
+        var forms = part.querySelectorAll('form');
+        var status = part.querySelector('[role=status]');
+        var row = part.closest('tr');
+
+        function say(text, wrong) {
+            status.textContent = text;
+            status.classList.toggle('packing-wrong', wrong);
+        }
+
+        forms.forEach(function (form, undo) {
+            var button = form.querySelector('input');
+            var other = forms[1 - undo];
+            form.addEventListener('submit', function (event) {
+                event.preventDefault();
+                if (button.disabled) return;
+                button.disabled = true;
+                // A redirect is to the login page: not followed, as it'd
+                // look like it went well
+                fetch(form.action, {
+                    method: 'POST', headers: { 'X-In-Place': '1' }, redirect: 'manual'
+                }).then(function (response) {
+                    if (response.status === 204) return;
+                    if (response.type === 'opaqueredirect') throw new Error('Log in again: reload the page.');
+                    if (response.status !== 409) throw new Error('Something went wrong. Reload the page.');
+                    return response.text().then(function (why) { throw new Error(why + '.'); });
+                }, function () {
+                    throw new Error('No connection. Try again.');
+                }).then(function () {
+                    var next = other.querySelector('input');
+                    var focused = document.activeElement === button || document.activeElement === document.body;
+                    form.hidden = true;
+                    other.hidden = false;
+                    say(undo ? '' : 'Delivered', false);
+                    row.classList.toggle('packing-done', !undo);
+                    // Not at once, or a double tap would take it back
+                    next.disabled = true;
+                    setTimeout(function () {
+                        next.disabled = false;
+                        button.disabled = false;
+                        if (focused && document.activeElement === document.body) next.focus({ preventScroll: true });
+                    }, 700);
+                }, function (error) {
+                    say(error.message, true);
+                    button.disabled = false;
+                });
+            });
+        });
+    });
+});
+
 // A button that prints the page, hidden without this script
 document.addEventListener('DOMContentLoaded', function () {
     document.querySelectorAll('.js-print').forEach(function (part) {

@@ -978,6 +978,21 @@ async fn the_buttons_mark_the_order(db: PgPool) -> TestResult {
     let response = press(Method::POST, "UpdateDeliverOrder", &[]).await?;
     assert_eq!(location(&response), show);
     assert!(done("delivered").await?);
+    // By mistake: taken back, and done again
+    let page = text(press(Method::GET, "ShowOrder", &[]).await?).await?;
+    assert!(page.contains("Mark as not delivered"), "{page}");
+    let response = press(Method::POST, "UpdateUndeliverOrder", &[]).await?;
+    assert_eq!(location(&response), show);
+    assert!(!done("delivered").await?);
+    let response = press(Method::POST, "UpdateUndeliverOrder", &[]).await?;
+    assert_eq!(
+        session_after(&response, &boss)
+            .get_text(FLASH_ERROR)
+            .as_deref(),
+        Some("The order isn't marked as delivered, or it's cancelled")
+    );
+    press(Method::POST, "UpdateDeliverOrder", &[]).await?;
+    assert!(done("delivered").await?);
 
     let response = press(Method::POST, "UpdateSendInvoiceOrder", &[]).await?;
     assert_eq!(location(&response), show);
@@ -3358,7 +3373,7 @@ async fn the_packing_list(db: PgPool) -> TestResult {
     let turku = pickup_point(&db, "Turku", false).await?;
     let bertta = order_at(&db, "Bertta", Some(helsinki)).await?;
     let aino = order_at(&db, "Aino", Some(helsinki)).await?;
-    order_at(&db, "Dora", Some(turku)).await?;
+    let dora = order_at(&db, "Dora", Some(turku)).await?;
     let delivered = order_at(&db, "Eeva", Some(helsinki)).await?;
     let cancelled = order_at(&db, "Fanni", Some(helsinki)).await?;
     let earlier = order_at(&db, "Greta", Some(helsinki)).await?;
@@ -3432,6 +3447,63 @@ async fn the_packing_list(db: PgPool) -> TestResult {
     let page = text(get("", &driver).await?).await?;
     assert!(page.contains("Dora") && !page.contains("Aino"), "{page}");
     assert!(!page.contains("Cecilia"), "{nowhere}: {page}");
+    // They mark them delivered there, and not others'; a promoter none
+    let promoter = user_with(&db, "promo@example.com", (false, false, true)).await?;
+    let seen = text(get("", &promoter).await?).await?;
+    assert!(
+        seen.contains("Dora") && !seen.contains("UpdateDeliverOrder"),
+        "{seen}"
+    );
+    let press = |action: &str, id: Uuid, session: &Session| {
+        let request = Request::post(format!("/admin/{action}?orderId={id}"))
+            .header("X-In-Place", "1")
+            .header(
+                header::COOKIE,
+                format!("{}={}", session::COOKIE, session.encrypt(&key())),
+            )
+            .body(Body::empty());
+        let app = app.clone();
+        async move { Ok::<_, Box<dyn std::error::Error>>(app.oneshot(request?).await?.status()) }
+    };
+    assert!(
+        page.contains(&format!("UpdateDeliverOrder?orderId={dora}")),
+        "{page}"
+    );
+    for (action, id, session, expected) in [
+        ("UpdateDeliverOrder", dora, &driver, StatusCode::NO_CONTENT),
+        ("UpdateDeliverOrder", dora, &driver, StatusCode::CONFLICT),
+        (
+            "UpdateUndeliverOrder",
+            dora,
+            &promoter,
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "UpdateUndeliverOrder",
+            dora,
+            &driver,
+            StatusCode::NO_CONTENT,
+        ),
+        ("UpdateUndeliverOrder", dora, &driver, StatusCode::CONFLICT),
+        ("UpdateDeliverOrder", aino, &driver, StatusCode::FORBIDDEN),
+        (
+            "UpdateUndeliverOrder",
+            delivered,
+            &driver,
+            StatusCode::FORBIDDEN,
+        ),
+        ("UpdateDeliverOrder", dora, &driver, StatusCode::NO_CONTENT),
+        (
+            "UpdateDeliverOrder",
+            dora,
+            &Session::default(),
+            StatusCode::FOUND,
+        ),
+    ] {
+        assert_eq!(press(action, id, session).await?, expected, "{action} {id}");
+    }
+    let page = text(get("", &driver).await?).await?;
+    assert!(page.contains("There are none."), "{page}");
     assert_eq!(
         get(&format!("?pickupPoint={helsinki}"), &driver)
             .await?

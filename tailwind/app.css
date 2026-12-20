@@ -365,13 +365,47 @@ p.form-note {
   @apply font-semibold text-red-700;
 }
 
+/* An order's products, and the button to mark it delivered: beside them, or
+   on a phone under them */
+.packing-products {
+  @apply flex flex-col gap-x-4 gap-y-2 sm:flex-row sm:items-start sm:justify-between;
+}
+
+.packing-mark {
+  @apply flex flex-wrap items-center gap-2 sm:w-48 sm:shrink-0 sm:justify-end;
+}
+
+.packing-mark form {
+  @apply w-auto;
+}
+
+.packing-mark [role=status] {
+  @apply p-0 font-semibold text-green-800;
+}
+
+.packing-mark [role=status]:empty {
+  @apply hidden;
+}
+
+.packing-mark [role=status].packing-wrong {
+  @apply w-full text-red-700 sm:text-right;
+}
+
+.packing-mark input:disabled {
+  @apply opacity-60;
+}
+
+.packing-done {
+  @apply bg-gray-100 text-gray-600;
+}
+
 .packing-box {
   @apply mt-0.5 size-5 border-2 border-gray-600;
 }
 
 /* On paper only the lists, each pickup point's from a new page */
 @media print {
-  .no-print, .demo-ribbon {
+  .no-print, .demo-ribbon, .packing-mark form, .packing-mark .packing-wrong {
     display: none;
   }
 
@@ -381,6 +415,10 @@ p.form-note {
 
   .packing-orders .packing-given {
     display: table-cell;
+  }
+
+  .packing-mark {
+    width: auto;
   }
 
   .packing-list ~ .packing-list {
