@@ -375,6 +375,11 @@ const MENU: &[(Permission, &str, &str)] = &[
     ),
     (Permission::SeeOrders, "Orders", "/admin/Orders"),
     (
+        Permission::SeeOrders,
+        "Packing list",
+        crate::admin_packing::PATH,
+    ),
+    (
         Permission::ManagePublishedTexts,
         "Payment instructions",
         "/admin/PaymentInstructions",

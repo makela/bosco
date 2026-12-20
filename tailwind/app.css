@@ -329,3 +329,61 @@ p.form-note {
 .honeypot {
   @apply absolute -left-[10000px] w-px h-px overflow-hidden;
 }
+
+/* The packing list: what each pickup point needs, and who gets what */
+.packing-list {
+  @apply mt-8 max-w-4xl;
+}
+
+.packing-list table {
+  @apply mb-6;
+}
+
+.packing-list tr {
+  @apply border-b border-gray-300 align-top break-inside-avoid;
+}
+
+.packing-totals th:last-child, .packing-totals td:last-child {
+  @apply w-24 text-right;
+}
+
+/* Boxes to tick, only on paper: here they'd look as if they could be */
+.packing-orders .packing-given {
+  @apply hidden w-16;
+}
+
+/* A long product's next lines are in from its number */
+.packing-line {
+  @apply pl-6 -indent-6;
+}
+
+.packing-orders th:first-child {
+  @apply w-2/5;
+}
+
+.packing-unpaid {
+  @apply font-semibold text-red-700;
+}
+
+.packing-box {
+  @apply mt-0.5 size-5 border-2 border-gray-600;
+}
+
+/* On paper only the lists, each pickup point's from a new page */
+@media print {
+  .no-print, .demo-ribbon {
+    display: none;
+  }
+
+  .packing-list {
+    @apply mt-0 max-w-none;
+  }
+
+  .packing-orders .packing-given {
+    display: table-cell;
+  }
+
+  .packing-list ~ .packing-list {
+    break-before: page;
+  }
+}

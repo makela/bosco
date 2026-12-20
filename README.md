@@ -245,6 +245,10 @@ and instructions, which the order form, the invoice and its email show.
   customers when to collect their orders.
 - *All ordered products* has the year's totals for each point: what to take
   where.
+- *Packing list* has the orders not delivered yet, for each point: how many
+  of each product to take there, then who gets what, with a phone number, a
+  box to tick and a note of those not paid. Printed, each point starts a new
+  page. Deliverers see it too, of their own points.
 - A point's deliverers are ticked on its page, of the logins with the
   deliverer role. They see, take and mark delivered only their own points'
   orders, and a deliverer without a point sees none. While no point has a

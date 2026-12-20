@@ -10,6 +10,7 @@ pub mod admin;
 pub mod admin_customers;
 pub mod admin_forms;
 pub mod admin_orders;
+pub mod admin_packing;
 pub mod admin_password;
 pub mod admin_pickup_points;
 pub mod admin_producers;
@@ -852,6 +853,10 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route(
             "/admin/OrderedProducts",
             get(admin_orders::ordered_products).post(admin_orders::ordered_products),
+        )
+        .route(
+            admin_packing::PATH,
+            get(admin_packing::packing_list).post(admin_packing::packing_list),
         )
         .route(
             "/admin/ShowOrder",

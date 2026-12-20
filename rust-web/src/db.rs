@@ -724,6 +724,7 @@ pub struct ListedOrder {
     pub reverse_name: String,
     pub billing_name: String,
     pub city: String,
+    pub phone: String,
     pub pickup_point_id: Option<Uuid>,
     /// The sum of its lines, in cents
     pub price: i64,
@@ -749,7 +750,7 @@ pub async fn orders_of_year(
     let (anywhere, point) = at.binds();
     sqlx::query_as(
         "SELECT orders.id, ordered_at, invoiced_at, paid_at, delivered_at,
-                first_name, last_name, reverse_name, billing_name, city,
+                first_name, last_name, reverse_name, billing_name, city, phone,
                 pickup_point_id,
                 COALESCE((SELECT SUM(unit_price::int8 * quantity) FROM ordered_products
                           WHERE order_id = orders.id), 0)::int8 AS price
@@ -897,7 +898,7 @@ pub async fn whole_catalog(db: &PgPool) -> sqlx::Result<(Vec<Producer>, Vec<Prod
 }
 
 /// How many of a product were ordered, in orders that weren't cancelled,
-/// for each `K`: a year, or a pickup point (None: not chosen)
+/// for each `K`: a year, a pickup point (None: not chosen), or an order
 #[derive(Debug)]
 pub struct ProductCounts<K> {
     pub product: Product,
@@ -964,6 +965,38 @@ pub async fn products_by_point(
         db,
         rows.into_iter()
             .map(|row| (row.product, row.pickup_point_id, row.quantity)),
+    )
+    .await
+}
+
+/// The products of these orders, in display order, with how many of each
+/// every order has; and the producers of these
+pub async fn products_by_order(
+    db: &PgPool,
+    orders: &[Uuid],
+) -> sqlx::Result<(Vec<Producer>, Vec<ProductCounts<Uuid>>)> {
+    #[derive(FromRow)]
+    struct Row {
+        #[sqlx(flatten)]
+        product: Product,
+        order_id: Uuid,
+        pieces: i64,
+    }
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT products.id, producer_id, name, description, package, price, ordering,
+                order_id, SUM(quantity)::int8 AS pieces
+         FROM ordered_products
+         JOIN products ON products.id = ordered_products.product_id
+         WHERE order_id = ANY($1)
+         GROUP BY products.id, order_id",
+    )
+    .bind(orders)
+    .fetch_all(db)
+    .await?;
+    by_product(
+        db,
+        rows.into_iter()
+            .map(|row| (row.product, row.order_id, row.pieces)),
     )
     .await
 }

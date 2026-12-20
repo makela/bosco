@@ -571,6 +571,7 @@ async fn the_welcome_page_shows_what_the_roles_allow(db: PgPool) -> TestResult {
         "/admin/EmailsForDeliveryInfo",
         "/admin/EmailsForNewsLetter",
         "/admin/Orders",
+        "/admin/PackingList",
         "/admin/PaymentInstructions",
         "/admin/PickupPoints",
         "/admin/PrivacyNotices",
@@ -583,7 +584,7 @@ async fn the_welcome_page_shows_what_the_roles_allow(db: PgPool) -> TestResult {
         (
             "driver@example.com",
             (false, true, false),
-            &["/admin/Orders"][..],
+            &["/admin/Orders", "/admin/PackingList"][..],
         ),
         (
             "promo@example.com",
@@ -593,6 +594,7 @@ async fn the_welcome_page_shows_what_the_roles_allow(db: PgPool) -> TestResult {
                 "/admin/EmailsForDeliveryInfo",
                 "/admin/EmailsForNewsLetter",
                 "/admin/Orders",
+                "/admin/PackingList",
                 "/admin/PaymentInstructions",
                 "/admin/PrivacyNotices",
                 "/admin/Producers",
@@ -3327,6 +3329,123 @@ async fn a_deliverer_has_only_their_points_orders(db: PgPool) -> TestResult {
             .fetch_all(&db)
             .await?;
     assert!(delivered.len() == 2 && !delivered.contains(&in_helsinki));
+    Ok(())
+}
+
+/// The orders not delivered yet, by pickup point: what to take there, and
+/// who gets what
+#[sqlx::test(migrations = false)]
+async fn the_packing_list(db: PgPool) -> TestResult {
+    admin(&db).await?;
+    let app = site(db.clone(), false);
+    let boss = user_with(&db, "boss@example.com", (true, false, false)).await?;
+    let driver = user_with(&db, "driver@example.com", (false, true, false)).await?;
+    let get = |query: &str, session: &Session| {
+        let (app, session) = (app.clone(), session.clone());
+        let uri = format!("/admin/PackingList{query}");
+        async move { send(&app, Method::GET, &uri, &session, &[]).await }
+    };
+    let page = text(get("", &boss).await?).await?;
+    assert!(page.contains("There are none."), "{page}");
+
+    // Before there are pickup points: one list, without a heading of where
+    let nowhere = order_at(&db, "Cecilia", None).await?;
+    let page = text(get("", &boss).await?).await?;
+    assert!(page.contains("<h2>1 order</h2>"), "{page}");
+    assert!(!page.to_lowercase().contains("pickup"), "{page}");
+
+    let helsinki = pickup_point(&db, "Helsinki", true).await?;
+    let turku = pickup_point(&db, "Turku", false).await?;
+    let bertta = order_at(&db, "Bertta", Some(helsinki)).await?;
+    let aino = order_at(&db, "Aino", Some(helsinki)).await?;
+    order_at(&db, "Dora", Some(turku)).await?;
+    let delivered = order_at(&db, "Eeva", Some(helsinki)).await?;
+    let cancelled = order_at(&db, "Fanni", Some(helsinki)).await?;
+    let earlier = order_at(&db, "Greta", Some(helsinki)).await?;
+    for (change, id) in [
+        ("delivered_at = NOW()", delivered),
+        ("cancelled_at = NOW()", cancelled),
+        ("ordered_at = '2025-12-01 12:00+00'", earlier),
+        ("paid_at = NOW()", aino),
+    ] {
+        let change = format!("UPDATE orders SET {change} WHERE id = $1");
+        sqlx::query(sqlx::AssertSqlSafe(change))
+            .bind(id)
+            .execute(&db)
+            .await?;
+    }
+    // Aino has 3 of Bertta's oil too, in two lines
+    sqlx::query(
+        "INSERT INTO ordered_products (order_id, product_id, quantity, unit_price)
+         SELECT $1, product_id, n, 100 FROM ordered_products, (VALUES (1), (2)) v(n)
+         WHERE order_id = $2",
+    )
+    .bind(aino)
+    .bind(bertta)
+    .execute(&db)
+    .await?;
+
+    let page = text(get("", &boss).await?).await?;
+    let sections: Vec<&str> = page.split("<section").skip(1).collect();
+    let [at_helsinki, at_turku, not_chosen] = sections[..] else {
+        panic!("three sections: {page}")
+    };
+    assert!(
+        at_helsinki.contains("<h2>Helsinki: 2 orders</h2>"),
+        "{page}"
+    );
+    assert!(at_turku.contains("<h2>Turku: 1 order</h2>") && at_turku.contains("Dora Aalto"));
+    assert!(not_chosen.contains("not chosen: 1 order") && not_chosen.contains("Cecilia Aalto"));
+    for gone in ["Eeva", "Fanni", "Greta"] {
+        assert!(!page.contains(gone), "{gone}");
+    }
+    // The totals of both: 2 of Aino's own oil, and 5 of Bertta's
+    let (totals, orders) = at_helsinki.split_once("</table>").ok_or("no tables")?;
+    assert!(
+        totals.contains("<td>2</td>") && totals.contains("<td>5</td>"),
+        "{totals}"
+    );
+    // By name, with what each gets, and who hasn't paid
+    let (ainos, berttas) = orders.split_once("Bertta Aalto").ok_or("no Bertta")?;
+    assert!(
+        ainos.contains("Aino Aalto") && ainos.contains("<div>040</div>"),
+        "{ainos}"
+    );
+    assert!(ainos.contains("<strong>3</strong> × Oil (1 l)"), "{ainos}");
+    assert!(
+        berttas.contains("<strong>2</strong> × Oil (1 l)"),
+        "{berttas}"
+    );
+    assert!(!ainos.contains("Not paid") && berttas.contains("Not paid: "));
+
+    let page = text(get(&format!("?pickupPoint={turku}&year=2026"), &boss).await?).await?;
+    assert!(page.contains("Dora") && !page.contains("Aino"), "{page}");
+    let page = text(get("?year=2025", &boss).await?).await?;
+    assert!(page.contains("Greta") && !page.contains("Aino"), "{page}");
+
+    // A deliverer has only their own points'
+    sqlx::query("INSERT INTO pickup_point_deliverers VALUES ($1, $2)")
+        .bind(turku)
+        .bind(user_id(&db, "driver@example.com").await?)
+        .execute(&db)
+        .await?;
+    let page = text(get("", &driver).await?).await?;
+    assert!(page.contains("Dora") && !page.contains("Aino"), "{page}");
+    assert!(!page.contains("Cecilia"), "{nowhere}: {page}");
+    assert_eq!(
+        get(&format!("?pickupPoint={helsinki}"), &driver)
+            .await?
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    let nobody = user_with(&db, "nobody@example.com", (false, false, false)).await?;
+    assert_eq!(get("", &nobody).await?.status(), StatusCode::FORBIDDEN);
+    let other = user_with(&db, "other@example.com", (false, true, false)).await?;
+    let page = text(get("", &other).await?).await?;
+    assert!(
+        page.contains("You have no") && !page.contains("Aalto"),
+        "{page}"
+    );
     Ok(())
 }
 

@@ -42,6 +42,14 @@ document.addEventListener('DOMContentLoaded', function () {
     });
 });
 
+// A button that prints the page, hidden without this script
+document.addEventListener('DOMContentLoaded', function () {
+    document.querySelectorAll('.js-print').forEach(function (part) {
+        part.querySelector('button').addEventListener('click', function () { window.print(); });
+        part.hidden = false;
+    });
+});
+
 // A welcome message's form: adding pictures to the text, and a preview. Both
 // parts are hidden without this script.
 document.addEventListener('DOMContentLoaded', function () {

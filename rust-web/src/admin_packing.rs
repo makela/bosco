@@ -1,0 +1,209 @@
+//! The packing list, `/admin/PackingList`: the year's orders still to be
+//! delivered, for each pickup point on a page of its own when printed. First
+//! how many of each product the point needs, then who gets what. A deliverer
+//! sees only their own points' orders, as in the order list.
+
+use std::sync::Arc;
+
+use axum::extract::{Query, State};
+use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use chrono::Utc;
+use maud::{Markup, html};
+use uuid::Uuid;
+
+use crate::admin::{self, Crumb};
+use crate::admin_orders::{self, Filter, OrderBy, arrange, date_time, point_select, year_select};
+use crate::db::{self, ListedOrder, PickupPoint, Producer, Product, ProductCounts, Reach};
+use crate::l10n::Locale;
+use crate::permission::Permission;
+use crate::views::money;
+use crate::{AppState, Result};
+
+pub const PATH: &str = "/admin/PackingList";
+
+/// The products of the orders, in display order: their counts by order
+struct Catalog {
+    producers: Vec<Producer>,
+    products: Vec<ProductCounts<Uuid>>,
+}
+
+impl Catalog {
+    /// How many of each product the orders have together, those they have
+    /// none of left out
+    fn totals<'a>(&'a self, orders: &[&ListedOrder]) -> Vec<(&'a Product, i64)> {
+        self.producers
+            .iter()
+            .flat_map(|producer| {
+                self.products
+                    .iter()
+                    .filter(|p| p.product.producer_id == producer.id)
+            })
+            .map(|p| {
+                let count = orders.iter().filter_map(|o| p.counts.get(&o.id)).sum();
+                (&p.product, count)
+            })
+            .filter(|(_, count)| *count > 0)
+            .collect()
+    }
+}
+
+fn product(product: &Product) -> String {
+    format!("{} ({})", product.name, product.package)
+}
+
+fn count(orders: usize) -> String {
+    format!("{orders} {}", if orders == 1 { "order" } else { "orders" })
+}
+
+/// One pickup point's orders: what to take there, and who gets what
+fn point_section(
+    name: Option<&str>,
+    orders: &[&ListedOrder],
+    catalog: &Catalog,
+    locale: Locale,
+) -> Markup {
+    html! {
+        section.packing-list {
+            h2 { @if let Some(name) = name { (name) ": " } (count(orders.len())) }
+            table.packing-totals {
+                thead { tr { th { "Products in all" } th { "Pieces" } } }
+                tbody {
+                    @for (p, count) in catalog.totals(orders) {
+                        tr { td.normal { (product(p)) } td { (count) } }
+                    }
+                }
+            }
+            table.packing-orders {
+                thead { tr { th { "Customer" } th { "Products" } th.packing-given { "Given" } } }
+                tbody {
+                    @for order in orders {
+                        tr {
+                            td.normal {
+                                strong { (db::words(&[&order.first_name, &order.last_name])) }
+                                @if !order.billing_name.is_empty() { div { (order.billing_name) } }
+                                div { (order.phone) }
+                                @if order.paid_at.is_none() {
+                                    div.packing-unpaid { "Not paid: " (money(locale, order.price)) }
+                                }
+                            }
+                            td.normal {
+                                @for (p, count) in catalog.totals(&[order]) {
+                                    div.packing-line { strong { (count) } " × " (product(p)) }
+                                }
+                            }
+                            // To tick on paper
+                            td.packing-given { div.packing-box {} }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub async fn packing_list(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    uri: Uri,
+    Query(params): Query<Vec<(String, String)>>,
+) -> Result<Response> {
+    let (user, session) =
+        match admin::require_permission(&state, &headers, &uri, Permission::SeeOrders).await? {
+            Ok(found) => found,
+            Err(response) => return Ok(response),
+        };
+    let Some(filter) = Filter::parse(&params) else {
+        return Ok(StatusCode::BAD_REQUEST.into_response());
+    };
+    let sees = db::sees(&state.db, &user).await?;
+    if sees == Reach::Points(Vec::new()) {
+        let content = admin_orders::no_point_page("Packing list");
+        return Ok(admin::page(&state, session, &content));
+    }
+    let points = sees.of(db::pickup_points(&state.db).await?);
+    if !filter.knows_point(&points) {
+        return Ok(StatusCode::BAD_REQUEST.into_response());
+    }
+    let years = db::order_years(&state.db).await?;
+    let year = filter.year.unwrap_or(*years.end());
+    let undelivered = db::Unhandled {
+        delivered: true,
+        ..Default::default()
+    };
+    let mut orders = db::orders_of_year(&state.db, year, undelivered, filter.at).await?;
+    orders.retain(|order| sees.has(order.pickup_point_id));
+    // By name, whatever else the address asks for
+    let by_name = Filter {
+        q: String::new(),
+        order_by: OrderBy::Name,
+        descending: false,
+        ..filter.clone()
+    };
+    let orders = arrange(orders, &by_name);
+    let ids: Vec<Uuid> = orders.iter().map(|order| order.id).collect();
+    let (producers, products) = db::products_by_order(&state.db, &ids).await?;
+    let catalog = Catalog {
+        producers,
+        products,
+    };
+    let content = list(
+        &state,
+        &filter,
+        (years, year),
+        &points,
+        &orders,
+        &catalog,
+        sees == Reach::All,
+    );
+    Ok(admin::page(&state, session, &content))
+}
+
+fn list(
+    state: &AppState,
+    filter: &Filter,
+    (years, year): (std::ops::RangeInclusive<i32>, i32),
+    points: &[PickupPoint],
+    orders: &[ListedOrder],
+    catalog: &Catalog,
+    every_order: bool,
+) -> Markup {
+    let at = |point: Option<Uuid>| -> Vec<&ListedOrder> {
+        orders
+            .iter()
+            .filter(|order| order.pickup_point_id == point)
+            .collect()
+    };
+    let sections: Vec<(Option<&str>, Vec<&ListedOrder>)> = points
+        .iter()
+        .map(|point| (Some(point.name.as_str()), at(Some(point.id))))
+        // Without pickup points the orders need no heading of where
+        .chain([(
+            (!points.is_empty()).then_some("Pickup point not chosen"),
+            at(None),
+        )])
+        .filter(|(_, orders)| !orders.is_empty())
+        .collect();
+    html! {
+        div.no-print {
+            (admin::breadcrumb(&[Crumb::link("Home", admin::WELCOME), Crumb::text("Packing list")]))
+            form method="GET" action=(PATH) {
+                (year_select(years, year))
+                (point_select(points, filter.at, every_order))
+            }
+        }
+        p {
+            "Orders of " (year) " not delivered yet, as of " (date_time(Utc::now())) "."
+            @if orders.is_empty() { " There are none." }
+        }
+        @if !orders.is_empty() {
+            // Shown by the script
+            div.js-print.no-print hidden {
+                div.order-steps { button type="button" class="btn-small" { "Print" } }
+            }
+        }
+        @for (name, orders) in &sections {
+            (point_section(*name, orders, catalog, state.site.locale))
+        }
+    }
+}

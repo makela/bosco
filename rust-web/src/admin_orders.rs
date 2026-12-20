@@ -214,7 +214,7 @@ struct ListView<'a> {
 }
 
 /// For a deliverer without a pickup point, when others have one
-fn no_point_page(title: &str) -> Markup {
+pub(crate) fn no_point_page(title: &str) -> Markup {
     html! {
         (admin::breadcrumb(&[Crumb::link("Home", admin::WELCOME), Crumb::text(title)]))
         p { "You have no open pickup point: ask an admin for one." }
@@ -1043,6 +1043,7 @@ mod tests {
             reverse_name: db::words(&[last, first]).to_lowercase(),
             billing_name: billing.into(),
             city: String::new(),
+            phone: String::new(),
             pickup_point_id: None,
             price,
         }
