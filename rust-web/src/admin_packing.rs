@@ -49,8 +49,9 @@ impl Catalog {
     }
 }
 
-fn product(product: &Product) -> String {
-    format!("{} ({})", product.name, product.package)
+/// "Oil (250 ml bottle)", what's in the brackets kept on one line
+fn product(product: &Product) -> Markup {
+    html! { (product.name) " " span.packing-size { "(" (product.package) ")" } }
 }
 
 /// "Aalto, Aino": the list is in this order, so a name is quick to find
@@ -113,10 +114,12 @@ fn point_section(
                     @for order in orders {
                         tr {
                             td.normal {
-                                strong { (last_name_first(order)) }
-                                @if !order.billing_name.is_empty() { div { (order.billing_name) } }
-                                @if order.paid_at.is_none() {
-                                    div.packing-unpaid { "Not paid: " (money(locale, order.price)) }
+                                div.packing-name {
+                                    strong { (last_name_first(order)) }
+                                    @if !order.billing_name.is_empty() { div { (order.billing_name) } }
+                                    @if order.paid_at.is_none() {
+                                        div.packing-unpaid { "Not paid: " (money(locale, order.price)) }
+                                    }
                                 }
                             }
                             td.normal {
@@ -124,9 +127,9 @@ fn point_section(
                                     div {
                                         @for (p, count) in catalog.totals(&[order]) {
                                             div.packing-line {
-                                                    div { strong { (count) } " × " }
-                                                    div { (product(p)) }
-                                                }
+                                                div { strong { (count) } " × " }
+                                                div { (product(p)) }
+                                            }
                                         }
                                     }
                                     @if delivers.has(order.pickup_point_id) { (mark_buttons(order)) }

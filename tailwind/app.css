@@ -358,8 +358,19 @@ p.form-note {
   grid-template-columns: auto minmax(0, 1fr);
 }
 
-.packing-orders th:first-child {
-  @apply w-2/5;
+/* The names take only the room they need, on phones that of their longest
+   word, and the products the rest */
+.packing-orders th:nth-child(2) {
+  @apply w-full;
+}
+
+.packing-name {
+  @apply wrap-break-word min-[30rem]:w-max min-[30rem]:max-w-40 sm:max-w-64;
+}
+
+/* Goes to the next line whole, if it fits there */
+.packing-line .packing-size, .packing-totals .packing-size {
+  @apply inline-block p-0;
 }
 
 .packing-unpaid {
@@ -429,8 +440,9 @@ p.form-note {
     display: table-cell;
   }
 
-  .packing-orders th:first-child {
-    width: 33%;
+  .packing-name {
+    width: max-content;
+    max-width: 16rem;
   }
 
   .packing-list ~ .packing-list {
