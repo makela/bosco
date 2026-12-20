@@ -97,6 +97,69 @@ document.addEventListener('DOMContentLoaded', function () {
     });
 });
 
+// The packing list's search: shows the customers with a name that begins
+// with each of the words typed, accents or not. Hidden without this script.
+document.addEventListener('DOMContentLoaded', function () {
+    var part = document.querySelector('.js-packing-search');
+    if (!part) return;
+    var input = part.querySelector('input');
+    var status = part.querySelector('[role=status]');
+
+    // "Hämäläinen, Anna-Maija" as ["hamalainen", "anna", "maija"]
+    function words(text) {
+        return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+            .split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    }
+
+    var sections = Array.from(document.querySelectorAll('.packing-list')).map(function (section) {
+        return {
+            element: section,
+            rows: Array.from(section.querySelectorAll('tbody tr')).map(function (row) {
+                var names = row.querySelectorAll('.packing-name > :not(.packing-unpaid)');
+                return {
+                    element: row,
+                    names: words(Array.from(names).map(function (name) { return name.textContent; }).join(' '))
+                };
+            })
+        };
+    });
+
+    function search() {
+        var typed = words(input.value);
+        var found = 0, all = 0;
+        sections.forEach(function (section) {
+            var here = 0;
+            section.rows.forEach(function (row) {
+                var fits = typed.every(function (word) {
+                    return row.names.some(function (name) { return name.startsWith(word); });
+                });
+                row.element.classList.toggle('packing-other', !fits);
+                if (fits) here++;
+            });
+            section.element.classList.toggle('packing-other', !here);
+            found += here;
+            all += section.rows.length;
+        });
+        status.textContent = !typed.length ? '' : found ? found + ' of ' + all + ' orders' : 'No order by that name';
+    }
+
+    input.addEventListener('input', function () {
+        // Searching further down the list: what's found is at the top
+        search();
+        if (window.scrollY > 0 && part.getBoundingClientRect().top <= 0) {
+            part.style.position = 'static';
+            var top = part.getBoundingClientRect().top + window.scrollY;
+            part.style.position = '';
+            window.scrollTo(0, top);
+        }
+    });
+    // The next name replaces the last one
+    input.addEventListener('focus', function () { input.select(); });
+    // Coming back to the page, the browser may fill in what was typed
+    window.addEventListener('pageshow', search);
+    part.hidden = false;
+});
+
 // A button that prints the page, hidden without this script
 document.addEventListener('DOMContentLoaded', function () {
     document.querySelectorAll('.js-print').forEach(function (part) {

@@ -1,8 +1,9 @@
 //! The packing list, `/admin/PackingList`: the year's orders still to be
-//! delivered, for each pickup point on a page of its own when printed. First
-//! how many of each product the point needs, then who gets what. A deliverer
-//! sees only their own points' orders, as in the order list, and marks them
-//! delivered on it, staying at the same place.
+//! delivered, for each pickup point on a page of its own when printed: who
+//! gets what. A deliverer sees only their own points' orders, as in the order
+//! list, finds one by the customer's name, and marks it delivered, staying at
+//! the same place. How many of each product a point needs in all is on
+//! `/admin/OrderedProducts`.
 
 use std::sync::Arc;
 
@@ -30,9 +31,8 @@ struct Catalog {
 }
 
 impl Catalog {
-    /// How many of each product the orders have together, those they have
-    /// none of left out
-    fn totals<'a>(&'a self, orders: &[&ListedOrder]) -> Vec<(&'a Product, i64)> {
+    /// How many of each product the order has, those it has none of left out
+    fn of<'a>(&'a self, order: &ListedOrder) -> Vec<(&'a Product, i64)> {
         self.producers
             .iter()
             .flat_map(|producer| {
@@ -41,7 +41,7 @@ impl Catalog {
                     .filter(|p| p.product.producer_id == producer.id)
             })
             .map(|p| {
-                let count = orders.iter().filter_map(|o| p.counts.get(&o.id)).sum();
+                let count = p.counts.get(&order.id).copied().unwrap_or(0);
                 (&p.product, count)
             })
             .filter(|(_, count)| *count > 0)
@@ -89,7 +89,7 @@ fn mark_buttons(order: &ListedOrder) -> Markup {
     }
 }
 
-/// One pickup point's orders: what to take there, and who gets what
+/// One pickup point's orders: who gets what
 fn point_section(
     name: Option<&str>,
     orders: &[&ListedOrder],
@@ -100,14 +100,6 @@ fn point_section(
     html! {
         section.packing-list {
             h2 { @if let Some(name) = name { (name) ": " } (count(orders.len())) }
-            table.packing-totals {
-                thead { tr { th { "Products in all" } th { "Pieces" } } }
-                tbody {
-                    @for (p, count) in catalog.totals(orders) {
-                        tr { td.normal { (product(p)) } td { (count) } }
-                    }
-                }
-            }
             table.packing-orders {
                 thead { tr { th { "Customer" } th { "Products" } th.packing-tick { "Delivered" } } }
                 tbody {
@@ -125,7 +117,7 @@ fn point_section(
                             td.normal {
                                 div.packing-products {
                                     div {
-                                        @for (p, count) in catalog.totals(&[order]) {
+                                        @for (p, count) in catalog.of(order) {
                                             div.packing-line {
                                                 div { strong { (count) } " × " }
                                                 div { (product(p)) }
@@ -265,6 +257,13 @@ fn list(state: &AppState, view: &ListView) -> Markup {
             // Shown by the script
             div.js-print.no-print hidden {
                 div.order-steps { button type="button" class="btn-small" { "Print" } }
+            }
+            // Stays in view while scrolling. On paper everyone is there,
+            // whatever is searched for.
+            div.packing-search.js-packing-search.no-print hidden {
+                input type="search" placeholder="Name" aria-label="Search by name"
+                    autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search";
+                span role="status" {}
             }
         }
         @for (name, orders) in &sections {

@@ -330,7 +330,7 @@ p.form-note {
   @apply absolute -left-[10000px] w-px h-px overflow-hidden;
 }
 
-/* The packing list: what each pickup point needs, and who gets what */
+/* The packing list: who gets what at each pickup point */
 .packing-list {
   @apply mt-8 max-w-4xl;
 }
@@ -343,8 +343,27 @@ p.form-note {
   @apply border-b border-gray-300 align-top break-inside-avoid;
 }
 
-.packing-totals th:last-child, .packing-totals td:last-child {
-  @apply w-24 text-right;
+/* The search stays at the top, and what it finds comes right under it */
+.packing-search {
+  @apply sticky top-0 z-10 flex flex-wrap items-center gap-x-4 gap-y-1 max-w-4xl py-2 bg-white;
+}
+
+.packing-search[hidden] {
+  @apply hidden;
+}
+
+.packing-search input {
+  @apply w-full sm:w-64;
+}
+
+.packing-search [role=status] {
+  @apply p-0;
+}
+
+@media screen {
+  .packing-other {
+    display: none;
+  }
 }
 
 /* Boxes to tick, only on paper: here they'd look as if they could be */
@@ -369,7 +388,7 @@ p.form-note {
 }
 
 /* Goes to the next line whole, if it fits there */
-.packing-line .packing-size, .packing-totals .packing-size {
+.packing-line .packing-size {
   @apply inline-block p-0;
 }
 

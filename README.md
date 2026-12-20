@@ -245,10 +245,10 @@ and instructions, which the order form, the invoice and its email show.
   customers when to collect their orders.
 - *All ordered products* has the year's totals for each point: what to take
   where.
-- *Packing list* has the orders not delivered yet, for each point: how many
-  of each product to take there, then who gets what, with a box
-  to tick and a note of those not paid. Printed, each point starts a new
-  page. Deliverers see it too, of their own points, and mark the orders
+- *Packing list* has the orders not delivered yet, for each point: who gets
+  what, with a box to tick and a note of those not paid, and a search by name.
+  Printed, each point starts a new page. (How many of each product a point
+  needs is on *All ordered products*.) Deliverers see it too, of their own points, and mark the orders
   delivered on it as they hand them over, with an undo beside it; the
   order's own page has an undo as well, for later.
 - A point's deliverers are ticked on its page, of the logins with the

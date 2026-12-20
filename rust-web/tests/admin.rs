@@ -3420,14 +3420,8 @@ async fn the_packing_list(db: PgPool) -> TestResult {
     for gone in ["Eeva", "Fanni", "Greta"] {
         assert!(!page.contains(gone), "{gone}");
     }
-    // The totals of both: 2 of Aino's own oil, and 5 of Bertta's
-    let (totals, orders) = at_helsinki.split_once("</table>").ok_or("no tables")?;
-    assert!(
-        totals.contains("<td>2</td>") && totals.contains("<td>5</td>"),
-        "{totals}"
-    );
     // By name, with what each gets, and who hasn't paid
-    let (ainos, berttas) = orders
+    let (ainos, berttas) = at_helsinki
         .split_once("<strong>Aalto, Bertta</strong>")
         .ok_or("no Bertta")?;
     assert!(
