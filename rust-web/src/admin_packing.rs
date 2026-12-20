@@ -98,7 +98,7 @@ fn point_section(
                 }
             }
             table.packing-orders {
-                thead { tr { th { "Customer" } th { "Products" } th.packing-given { "Given" } } }
+                thead { tr { th { "Customer" } th { "Products" } th.packing-tick { "Delivered" } } }
                 tbody {
                     @for order in orders {
                         tr {
@@ -123,8 +123,8 @@ fn point_section(
                                     @if delivers.has(order.pickup_point_id) { (mark_buttons(order)) }
                                 }
                             }
-                            // To tick on paper
-                            td.packing-given { div.packing-box {} }
+                            // To tick on paper; ticked if marked since the page was opened
+                            td.packing-tick { div.packing-box {} }
                         }
                     }
                 }

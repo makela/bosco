@@ -348,8 +348,8 @@ p.form-note {
 }
 
 /* Boxes to tick, only on paper: here they'd look as if they could be */
-.packing-orders .packing-given {
-  @apply hidden w-16;
+.packing-orders .packing-tick {
+  @apply hidden w-24;
 }
 
 /* A long product's lines are all beside its number */
@@ -401,12 +401,18 @@ p.form-note {
 }
 
 .packing-box {
-  @apply mt-0.5 size-5 border-2 border-gray-600;
+  @apply relative mt-0.5 size-5 border-2 border-gray-600;
+}
+
+/* Ticked: drawn, as a font may not have the mark */
+.packing-done .packing-box::after {
+  @apply absolute left-1 -top-1 h-4 w-2 rotate-45 border-r-3 border-b-3 border-black;
+  content: "";
 }
 
 /* On paper only the lists, each pickup point's from a new page */
 @media print {
-  .no-print, .demo-ribbon, .packing-mark form, .packing-mark .packing-wrong {
+  .no-print, .demo-ribbon, .packing-mark {
     display: none;
   }
 
@@ -414,12 +420,12 @@ p.form-note {
     @apply mt-0 max-w-none;
   }
 
-  .packing-orders .packing-given {
+  .packing-orders .packing-tick {
     display: table-cell;
   }
 
-  .packing-mark {
-    width: auto;
+  .packing-orders th:first-child {
+    width: 33%;
   }
 
   .packing-list ~ .packing-list {
