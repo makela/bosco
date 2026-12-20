@@ -89,8 +89,14 @@ async fn resets_the_demo(db: PgPool) -> TestResult {
     );
     assert_eq!(
         newsletters::recipient_count(&db, newsletters::Audience::Readers).await? as i64,
-        progress.sent + progress.failed - 2
+        progress.sent + progress.failed - 2 + 1
     );
+    // The one who joined after it, as told for a month
+    sqlx::query("UPDATE newsletters SET sent_at = NOW() WHERE id = $1")
+        .bind(sent.id)
+        .execute(&db)
+        .await?;
+    assert_eq!(newsletters::later_count(&db, sent.id).await?, 1);
 
     // Again, the same day: the same orders, replacing the others
     let before: Vec<String> =

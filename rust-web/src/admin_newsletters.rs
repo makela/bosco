@@ -2,7 +2,8 @@
 //! letters to those whose order waits for its delivery. Drafts, written like the welcome message
 //! (Markdown, pictures, a preview), tried on one's own address, and sent to
 //! everyone it's for; then how the sending goes. The worker sends the emails. A
-//! sent newsletter stays as it was: it can only be copied into a new draft.
+//! sent newsletter stays as it was: it can only be sent to those who came
+//! after it, or copied into a new draft.
 
 use std::sync::Arc;
 
@@ -550,6 +551,20 @@ async fn show(
     Ok(admin::page(&state, session, &content))
 }
 
+/// Those who'd get the letter if it was sent now, and haven't
+fn later_text(newsletter: &Newsletter, count: usize) -> String {
+    let have = if count == 1 { "has" } else { "have" };
+    let count = people(count);
+    match newsletter.audience() {
+        Audience::Readers => format!("{count} {have} joined the newsletter since this was sent."),
+        Audience::Orderers(_) => {
+            format!(
+                "{count} waiting for their order {have} not been sent this, as they came later."
+            )
+        }
+    }
+}
+
 /// How a sent newsletter's sending goes, and what can be done about it
 async fn sending(state: &AppState, newsletter: &Newsletter) -> Result<Markup> {
     let id = newsletter.id;
@@ -560,6 +575,7 @@ async fn sending(state: &AppState, newsletter: &Newsletter) -> Result<Markup> {
         left_through,
     } = newsletters::progress(&state.db, id).await?;
     let failures = newsletters::failures(&state.db, id).await?;
+    let later = newsletters::later_count(&state.db, id).await?;
     let stopped = newsletter.stopped_at.is_some();
     let mut numbers = vec![
         ("Sent", sent),
@@ -597,6 +613,12 @@ async fn sending(state: &AppState, newsletter: &Newsletter) -> Result<Markup> {
             @if waiting > 0 && !stopped { (button("Stop", id, "Stop sending")) }
             @if failed > 0 && !failures.is_empty() { (button("Retry", id, "Try the failed ones again")) }
             (button("Copy", id, "Copy into a new draft"))
+        }
+        @if later > 0 {
+            p class="mt-6" { (later_text(newsletter, later)) }
+            div.order-steps {
+                (button("SendLater", id, if later == 1 { "Send it to them too" } else { "Send it to all of them too" }))
+            }
         }
         @if !failures.is_empty() {
             h2 class="text-lg font-semibold mt-6 mb-2" { "Not delivered" }
@@ -803,6 +825,29 @@ async fn resume(
     Ok(go(&state, session, FLASH_SUCCESS, "Sending goes on", &show))
 }
 
+/// Sends a sent letter to those who came after it
+async fn send_later(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    uri: Uri,
+    Query(params): Query<Params>,
+) -> Result<Response> {
+    let (newsletter, user, session) = match find_to_change(&state, &headers, &uri, &params).await? {
+        Ok(found) => found,
+        Err(response) => return Ok(response),
+    };
+    let id = newsletter.id;
+    let show = path("Show", id);
+    let count = newsletters::send_to_later(&state.db, id).await?;
+    if count == 0 {
+        let message = "There's nobody new to send it to";
+        return Ok(go(&state, session, FLASH_ERROR, message, &show));
+    }
+    tracing::info!(newsletter = %id, user = %user.id, count, "sending a newsletter to those who came later");
+    let message = format!("On its way to {}", people(count));
+    Ok(go(&state, session, FLASH_SUCCESS, &message, &show))
+}
+
 async fn retry(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -870,5 +915,6 @@ pub fn routes(router: axum::Router<Arc<AppState>>) -> axum::Router<Arc<AppState>
         .route("/admin/StopNewsletter", post(stop))
         .route("/admin/ResumeNewsletter", post(resume))
         .route("/admin/RetryNewsletter", post(retry))
+        .route("/admin/SendLaterNewsletter", post(send_later))
         .route("/admin/CopyNewsletter", post(copy))
 }

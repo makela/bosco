@@ -304,6 +304,9 @@ oneself as a test. Sending it makes an email for everyone it's for
 - The newsletter's page tells how many were sent, wait and failed, and why.
   The sending can be stopped and continued. A sent newsletter can't be
   changed, only copied into a new draft.
+- For a month the page also tells how many have joined the newsletter, or
+  ordered, since it was sent, with a button to send it to them too. Nobody
+  gets it twice.
 
 *See the email* shows it as the reader gets it. A demo has an example of a
 sent newsletter and of a draft, which can be looked at but not changed or

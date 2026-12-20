@@ -516,7 +516,8 @@ async fn insert_customer(tx: &mut sqlx::PgConnection, c: &DemoCustomer) -> sqlx:
 
 /// Two newsletters to look at, as visitors can't write them: one sent ten
 /// days ago to all the readers, of whom one's email failed and two left
-/// through it, and a draft to those waiting for their order
+/// through it, with one reader who joined after it; and a draft to those
+/// waiting for their order
 async fn example_newsletters(
     tx: &mut sqlx::PgConnection,
     locale: Locale,
@@ -566,6 +567,8 @@ async fn example_newsletters(
     .await?;
     let mut readers = crate::newsletters::readers_in(tx).await?;
     readers.sort();
+    // The one who joined after it
+    readers.pop();
     for (i, email) in readers.iter().enumerate() {
         let failed = i == 2;
         let left = i == 0 || i == 1;

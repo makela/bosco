@@ -3955,6 +3955,45 @@ async fn a_newsletter_is_written_tested_and_sent_once(db: PgPool) -> TestResult 
         .await?;
     assert_eq!(kept, ("Sato".into(), "Uusi".into()));
 
+    // Those who join later can be sent it too, once: not one who has got it
+    let later = format!("/admin/SendLaterNewsletter?newsletterId={id}");
+    assert!(!get(show.clone()).await?.contains("since this was sent"));
+    post(later.clone(), vec![]).await?;
+    readers(
+        &db,
+        &["ANNA@example.com", "new@example.com", "promo@example.com"],
+    )
+    .await?;
+    let page = get(show.clone()).await?;
+    assert!(
+        page.contains("2 people have joined the newsletter since this was sent."),
+        "{page}"
+    );
+    // Not when it's stopped, nor when it's old
+    for (change, back) in [
+        ("stopped_at = NOW()", "stopped_at = NULL"),
+        ("sent_at = NOW() - interval '31 days'", "sent_at = NOW()"),
+    ] {
+        let set = |to| sqlx::AssertSqlSafe(format!("UPDATE newsletters SET {to}"));
+        sqlx::query(set(change)).execute(&db).await?;
+        assert!(!get(show.clone()).await?.contains("since this was sent"));
+        post(later.clone(), vec![]).await?;
+        sqlx::query(set(back)).execute(&db).await?;
+    }
+    let count: i64 = sqlx::query_scalar(readers_queued).fetch_one(&db).await?;
+    assert_eq!(count, 2);
+    post(later.clone(), vec![]).await?;
+    post(later, vec![]).await?;
+    let queued: Vec<String> = sqlx::query_scalar(
+        "SELECT email FROM newsletter_emails WHERE NOT is_test ORDER BY created_at DESC, email LIMIT 2",
+    )
+    .fetch_all(&db)
+    .await?;
+    assert_eq!(queued, ["new@example.com", "promo@example.com"]);
+    let count: i64 = sqlx::query_scalar(readers_queued).fetch_one(&db).await?;
+    assert_eq!(count, 4);
+    assert!(!get(show.clone()).await?.contains("since this was sent"));
+
     post(format!("/admin/StopNewsletter?newsletterId={id}"), vec![]).await?;
     let page = get(show.clone()).await?;
     assert!(page.contains("Go on sending") && page.contains("Stopped"));
@@ -4174,6 +4213,32 @@ async fn a_letter_to_those_waiting_for_their_order(db: PgPool) -> TestResult {
         .fetch_all(&db)
         .await?;
     assert_eq!(queued, ["t@example.com"]);
+
+    // One more orders for Turku, another for Helsinki
+    sqlx::query(
+        "WITH new AS (INSERT INTO customers (email, phone)
+                      VALUES ('late@example.com', ''), ('far@example.com', '') RETURNING id, email)
+         INSERT INTO orders (customer_id, ordered_at, pickup_point_id)
+         SELECT id, '2026-12-04 12:00+00', CASE email WHEN 'late@example.com' THEN $1 ELSE $2 END
+         FROM new",
+    )
+    .bind(points[1])
+    .bind(points[0])
+    .execute(&db)
+    .await?;
+    let uri = format!("/admin/ShowNewsletter?newsletterId={id}");
+    let page = text(send(&app, Method::GET, &uri, &boss, &[]).await?).await?;
+    assert!(
+        page.contains("1 person waiting for their order has not been sent this"),
+        "{page}"
+    );
+    let uri = format!("/admin/SendLaterNewsletter?newsletterId={id}");
+    send(&app, Method::POST, &uri, &boss, &[]).await?;
+    let queued: Vec<String> =
+        sqlx::query_scalar("SELECT email FROM newsletter_emails ORDER BY created_at")
+            .fetch_all(&db)
+            .await?;
+    assert_eq!(queued, ["t@example.com", "late@example.com"]);
     assert!(!bosco_web::db::delete_pickup_point(&db, points[1]).await?);
     Ok(())
 }

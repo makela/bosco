@@ -282,16 +282,76 @@ pub async fn start(
         return Ok(None);
     };
     let readers = recipients_in(&mut tx, Audience::new(to_orderers, point)).await?;
+    queue(&mut tx, id, &readers).await?;
+    tx.commit().await?;
+    Ok(Some(readers.len()))
+}
+
+/// For how many days a sent letter can still be sent to those who came after
+/// it: an old one may not hold any more, and its emails are deleted in a year
+pub const LATER_DAYS: i32 = 30;
+
+/// The addresses the letter would go to now but hasn't been sent to: joined
+/// the newsletter, or ordered, after it was sent. None for a draft, a stopped
+/// or an old one. Those whose email failed aren't among them, see
+/// `retry_failed`.
+async fn later_in(conn: &mut PgConnection, id: Uuid) -> sqlx::Result<Vec<String>> {
+    let to: Option<(bool, Option<Uuid>)> = sqlx::query_as(
+        "SELECT to_orderers, pickup_point_id FROM newsletters
+         WHERE id = $1 AND stopped_at IS NULL AND sent_at > NOW() - make_interval(days => $2)",
+    )
+    .bind(id)
+    .bind(LATER_DAYS)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((to_orderers, point)) = to else {
+        return Ok(Vec::new());
+    };
+    let had: Vec<String> = sqlx::query_scalar(
+        "SELECT email FROM newsletter_emails WHERE newsletter_id = $1 AND NOT is_test",
+    )
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let had: HashSet<String> = had
+        .iter()
+        .map(|email| email.trim().to_lowercase())
+        .collect();
+    let mut later = recipients_in(conn, Audience::new(to_orderers, point)).await?;
+    later.retain(|email| !had.contains(&email.to_lowercase()));
+    Ok(later)
+}
+
+/// How many have come after the letter was sent
+pub async fn later_count(db: &PgPool, id: Uuid) -> sqlx::Result<usize> {
+    let mut conn = db.acquire().await?;
+    Ok(later_in(&mut conn, id).await?.len())
+}
+
+/// Sends a sent letter also to those who came after it. The number of them.
+pub async fn send_to_later(db: &PgPool, id: Uuid) -> sqlx::Result<usize> {
+    let mut tx = db.begin().await?;
+    // Pressed twice, the second waits here and finds nobody new
+    sqlx::query("SELECT id FROM newsletters WHERE id = $1 FOR UPDATE")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    let later = later_in(&mut tx, id).await?;
+    queue(&mut tx, id, &later).await?;
+    tx.commit().await?;
+    Ok(later.len())
+}
+
+/// An email of the letter for each address, for the worker to send
+async fn queue(conn: &mut PgConnection, id: Uuid, emails: &[String]) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT INTO newsletter_emails (newsletter_id, email) SELECT $1, unnest($2::text[])",
     )
     .bind(id)
-    .bind(&readers)
-    .execute(&mut *tx)
+    .bind(emails)
+    .execute(&mut *conn)
     .await?;
-    wake_worker(&mut tx).await?;
-    tx.commit().await?;
-    Ok(Some(readers.len()))
+    wake_worker(conn).await
 }
 
 /// Stops the sending: the emails still waiting aren't sent, until it goes on
