@@ -443,7 +443,8 @@ fn welcome_page(user: &AdminUser, other_sessions: &[DateTime<Utc>]) -> Markup {
                     (crate::admin_orders::date_time(*first)) "."
                 }
                 form method="POST" action=(END_OTHER_SESSIONS) {
-                    button type="submit" { "Log out of the other devices" }
+                    // In the red of the logout link above
+                    button.btn-small.danger type="submit" { "Log out of the other devices" }
                 }
             }
         }

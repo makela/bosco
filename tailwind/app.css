@@ -218,6 +218,13 @@ a.btn-small.danger, button.btn-small.danger, input[type=submit].btn-small.danger
   @apply border-red-500 text-red-600 hover:bg-red-50;
 }
 
+/* The start page's button that logs out the other devices (admin.rs),
+   under its line and lined up with it, rather than floating right as a
+   form's main button */
+#other-logins button[type=submit] {
+  @apply float-none m-0 ml-4;
+}
+
 /* An order's steps side by side */
 .order-steps {
   @apply my-4 flex flex-wrap items-center gap-2 px-4;
