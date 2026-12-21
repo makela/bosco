@@ -596,6 +596,33 @@ pub async fn start_session(db: &PgPool, user: Uuid) -> sqlx::Result<Uuid> {
     Ok(id)
 }
 
+/// When the user's other sessions, besides `session`, began, oldest first:
+/// the other browsers they are logged in on, while those last
+pub async fn other_sessions(
+    db: &PgPool,
+    user: Uuid,
+    session: Uuid,
+) -> sqlx::Result<Vec<DateTime<Utc>>> {
+    sqlx::query_scalar(
+        "SELECT created_at FROM user_sessions WHERE user_id = $1 AND id <> $2
+         AND created_at > NOW() - INTERVAL '30 days' ORDER BY created_at",
+    )
+    .bind(user)
+    .bind(session)
+    .fetch_all(db)
+    .await
+}
+
+/// Ends the user's sessions but `session`, returning how many ended
+pub async fn end_other_sessions(db: &PgPool, user: Uuid, session: Uuid) -> sqlx::Result<u64> {
+    sqlx::query("DELETE FROM user_sessions WHERE user_id = $1 AND id <> $2")
+        .bind(user)
+        .bind(session)
+        .execute(db)
+        .await
+        .map(|done| done.rows_affected())
+}
+
 /// Logging out: the session ends, whoever has its cookie
 pub async fn end_session(db: &PgPool, session: Uuid) -> sqlx::Result<()> {
     sqlx::query("DELETE FROM user_sessions WHERE id = $1")

@@ -2357,6 +2357,117 @@ async fn changing_ones_password(db: PgPool) -> TestResult {
     Ok(())
 }
 
+#[sqlx::test(migrations = false)]
+async fn logs_out_of_the_other_devices_from_the_start_page(db: PgPool) -> TestResult {
+    let user = admin(&db).await?;
+    let app = site(db.clone(), false);
+    let session = logged_in(&db, user).await?;
+    let page = text(send(&app, Method::GET, "/admin/Welcome", &session, &[]).await?).await?;
+    assert!(!page.contains("other-logins"), "{page}");
+
+    let phone = logged_in(&db, user).await?;
+    let page = text(send(&app, Method::GET, "/admin/Welcome", &session, &[]).await?).await?;
+    assert!(
+        page.contains("You're also logged in on another device or browser, since <time"),
+        "{page}"
+    );
+    assert!(page.contains(r#"<form method="POST" action="/admin/EndOtherSessions">"#));
+
+    let laptop = logged_in(&db, user).await?;
+    sqlx::query("UPDATE user_sessions SET created_at = '2026-12-03 08:00Z' WHERE id = $1")
+        .bind(phone.session_id())
+        .execute(&db)
+        .await?;
+    let page = text(send(&app, Method::GET, "/admin/Welcome", &session, &[]).await?).await?;
+    assert!(
+        page.contains(
+            r#"You're also logged in on 2 other devices or browsers, the first since <time class="date-time" datetime="2026-12-03T08:00:00Z">03.12.2026, 08:00</time>."#
+        ),
+        "{page}"
+    );
+
+    // Another user's login isn't counted, nor ended
+    let other: Uuid = sqlx::query_scalar(
+        "INSERT INTO users (email, password_hash, is_deliverer)
+         VALUES ('deliverer@example.com', $1, true) RETURNING id",
+    )
+    .bind(SALASANA)
+    .fetch_one(&db)
+    .await?;
+    let someone_else = logged_in(&db, other).await?;
+
+    let response = send(&app, Method::POST, "/admin/EndOtherSessions", &session, &[]).await?;
+    assert_eq!(location(&response), "/admin/Welcome");
+    assert_eq!(
+        session_after(&response, &session)
+            .get_text(FLASH_SUCCESS)
+            .as_deref(),
+        Some("Logged out of the other devices")
+    );
+    assert!(gets_in(&app, &session).await?, "this one");
+    assert!(!gets_in(&app, &phone).await?, "the phone");
+    assert!(!gets_in(&app, &laptop).await?, "the laptop");
+    assert!(gets_in(&app, &someone_else).await?, "another user's");
+    let page = text(send(&app, Method::GET, "/admin/Welcome", &session, &[]).await?).await?;
+    assert!(!page.contains("other-logins"), "{page}");
+
+    // Logged out, it leads to logging in, and ends nothing
+    let response = send(
+        &app,
+        Method::POST,
+        "/admin/EndOtherSessions",
+        &Session::default(),
+        &[],
+    )
+    .await?;
+    assert!(
+        location(&response).starts_with("/admin/NewSession"),
+        "{}",
+        location(&response)
+    );
+    assert!(gets_in(&app, &session).await?);
+    Ok(())
+}
+
+/// Every visitor shares a demo's logins: one mustn't log the others out
+#[sqlx::test(migrations = false)]
+async fn a_demo_login_stays_logged_in_elsewhere(db: PgPool) -> TestResult {
+    admin(&db).await?;
+    let app = site(db.clone(), true);
+    let mut visitors = Vec::new();
+    for _ in 0..2 {
+        let response = send(
+            &app,
+            Method::POST,
+            "/admin/DemoLogin?role=admin",
+            &Session::default(),
+            &[],
+        )
+        .await?;
+        visitors.push(session_after(&response, &Session::default()));
+    }
+    let page = text(send(&app, Method::GET, "/admin/Welcome", &visitors[0], &[]).await?).await?;
+    assert!(!page.contains("other-logins"), "{page}");
+    let response = send(
+        &app,
+        Method::POST,
+        "/admin/EndOtherSessions",
+        &visitors[0],
+        &[],
+    )
+    .await?;
+    assert_eq!(location(&response), "/admin/Welcome");
+    assert!(
+        session_after(&response, &visitors[0])
+            .get_text(FLASH_ERROR)
+            .is_some()
+    );
+    for visitor in &visitors {
+        assert!(gets_in(&app, visitor).await?);
+    }
+    Ok(())
+}
+
 /// Everyone shares a demo's logins: one visitor mustn't lock out the rest
 #[sqlx::test(migrations = false)]
 async fn a_demo_logins_password_stays(db: PgPool) -> TestResult {

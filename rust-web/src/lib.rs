@@ -891,6 +891,7 @@ pub fn app(state: Arc<AppState>) -> Router {
             delete(admin_orders::cancel).post(admin_orders::cancel_by_post),
         )
         .route("/admin/CreateSession", post(admin::create_session))
+        .route(admin::END_OTHER_SESSIONS, post(admin::end_other_sessions))
         .route(
             "/admin/DeleteSession",
             delete(admin::delete_session).post(admin::delete_session_by_post),

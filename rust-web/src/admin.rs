@@ -22,6 +22,7 @@ use axum::extract::rejection::FormRejection;
 use axum::extract::{Form, Query, State};
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
+use chrono::{DateTime, Utc};
 use maud::{DOCTYPE, Markup, html};
 
 use crate::db::{self, AdminUser, Roles};
@@ -32,6 +33,7 @@ use crate::{AppState, Params, Result, password};
 pub const NEW_SESSION: &str = "/admin/NewSession";
 /// The admin's start page, where a demo login goes
 pub const WELCOME: &str = "/admin/Welcome";
+pub const END_OTHER_SESSIONS: &str = "/admin/EndOtherSessions";
 /// Where a login goes when it wasn't sent to the login page from an admin
 /// page, e.g. after logging out: the admin's start page, not the shop's
 /// front page as the IHP app's `afterLoginRedirectPath`
@@ -403,10 +405,17 @@ const MENU: &[(Permission, &str, &str)] = &[
     ),
 ];
 
-/// `Admin/View/Static/Welcome.hs`: the links the user's roles allow
-fn welcome_page(user: &AdminUser) -> Markup {
+/// Whether the user is one of a demo's logins, which every visitor shares
+fn is_demo_login(user: &AdminUser) -> bool {
+    DEMO_LOGINS.iter().any(|login| login.email == user.email)
+}
+
+/// `Admin/View/Static/Welcome.hs`: the links the user's roles allow, and
+/// when the user is also logged in on other browsers, since when
+/// (`other_sessions`, oldest first)
+fn welcome_page(user: &AdminUser, other_sessions: &[DateTime<Utc>]) -> Markup {
     // A demo's logins have no password to change
-    let demo_user = DEMO_LOGINS.iter().any(|login| login.email == user.email);
+    let demo_user = is_demo_login(user);
     html! {
         a class="js-delete js-delete-no-confirm back-button float-right p-2" href="/admin/DeleteSession" { "Logout" }
         @if !demo_user {
@@ -422,7 +431,50 @@ fn welcome_page(user: &AdminUser) -> Markup {
                 li { "Your login has no role yet: ask an admin for one." }
             }
         }
+        @if let Some(first) = other_sessions.first() {
+            div #other-logins .my-4 {
+                p {
+                    @if other_sessions.len() == 1 {
+                        "You're also logged in on another device or browser, since "
+                    } @else {
+                        "You're also logged in on " (other_sessions.len())
+                        " other devices or browsers, the first since "
+                    }
+                    (crate::admin_orders::date_time(*first)) "."
+                }
+                form method="POST" action=(END_OTHER_SESSIONS) {
+                    button type="submit" { "Log out of the other devices" }
+                }
+            }
+        }
     }
+}
+
+/// Logs the user out on their other browsers, e.g. a computer at the
+/// pickup point, and keeps this one logged in. A demo's logins are every
+/// visitor's, so one visitor can't log the others out.
+pub async fn end_other_sessions(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Result<Response> {
+    let (user, mut session) = match require_user(&state, &headers, &uri).await? {
+        Ok(found) => found,
+        Err(to_login) => return Ok(to_login),
+    };
+    if is_demo_login(&user) {
+        session.set_text(
+            FLASH_ERROR,
+            "The demo logins are everyone's: they stay logged in",
+        );
+        return Ok(with_session(&state, &session, found(WELCOME)));
+    }
+    // require_user made sure there's this one
+    let this = session.session_id().ok_or(sqlx::Error::RowNotFound)?;
+    let ended = db::end_other_sessions(&state.db, user.id, this).await?;
+    tracing::info!(user = %user.id, ended, "logged out on their other devices");
+    session.set_text(FLASH_SUCCESS, "Logged out of the other devices");
+    Ok(with_session(&state, &session, found(WELCOME)))
 }
 
 pub async fn welcome(
@@ -434,7 +486,12 @@ pub async fn welcome(
         Ok(found) => found,
         Err(to_login) => return Ok(to_login),
     };
-    Ok(page(&state, session, &welcome_page(&user)))
+    // A demo's logins are every visitor's, whose logins aren't theirs to end
+    let other_sessions = match session.session_id() {
+        Some(this) if !is_demo_login(&user) => db::other_sessions(&state.db, user.id, this).await?,
+        _ => Vec::new(),
+    };
+    Ok(page(&state, session, &welcome_page(&user, &other_sessions)))
 }
 
 /// The logged-in user if they may do this; the login page for someone not
