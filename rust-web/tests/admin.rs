@@ -568,8 +568,6 @@ async fn the_welcome_page_shows_what_the_roles_allow(db: PgPool) -> TestResult {
     let all = [
         "/admin/OrderedProducts",
         "/admin/Customers",
-        "/admin/EmailsForDeliveryInfo",
-        "/admin/EmailsForNewsLetter",
         "/admin/Newsletters",
         "/admin/Orders",
         "/admin/PackingList",
@@ -592,8 +590,6 @@ async fn the_welcome_page_shows_what_the_roles_allow(db: PgPool) -> TestResult {
             (false, false, true),
             &[
                 "/admin/OrderedProducts",
-                "/admin/EmailsForDeliveryInfo",
-                "/admin/EmailsForNewsLetter",
                 "/admin/Newsletters",
                 "/admin/Orders",
                 "/admin/PackingList",
@@ -1897,89 +1893,14 @@ async fn a_customer_with_orders_stays(db: PgPool) -> TestResult {
     Ok(())
 }
 
-#[sqlx::test(migrations = false)]
-async fn the_email_lists(db: PgPool) -> TestResult {
-    admin(&db).await?;
-    listed_order(&db, "Old", "2025-06-01 12:00:00+00", 1000, "").await?;
-    listed_order(&db, "New", "2026-02-01 12:00:00+00", 500, "").await?;
-    listed_order(&db, "Gone", "2026-03-01 12:00:00+00", 700, "cancelled_at").await?;
-    old_customer(&db).await?;
-    sqlx::query(
-        "INSERT INTO customers (first_name, email, phone, reverse_name)
-         VALUES ('Ääni', 'Ääni@Example.FI', '040', 'ääni')",
+/// Who gets the newsletter, as the letters choose them
+async fn newsletter_readers(db: &PgPool) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT DISTINCT lower(trim(email)) AS email FROM customers
+         WHERE subscribed_at IS NOT NULL AND email <> '' ORDER BY email",
     )
-    .execute(&db)
-    .await?;
-    // Everyone so far gets the newsletter, but not one who never asked
-    sqlx::query("UPDATE customers SET subscribed_at = NOW()")
-        .execute(&db)
-        .await?;
-    sqlx::query(
-        "INSERT INTO customers (first_name, email, phone, reverse_name)
-         VALUES ('Ei', 'ei@example.com', '040', 'ei')",
-    )
-    .execute(&db)
-    .await?;
-    let app = site(db.clone(), false);
-    let promoter = user_with(&db, "promo@example.com", (false, false, true)).await?;
-    // listed_order gives everyone x@example.com: once in each list
-    let delivery = text(
-        send(
-            &app,
-            Method::GET,
-            "/admin/EmailsForDeliveryInfo",
-            &promoter,
-            &[],
-        )
-        .await?,
-    )
-    .await?;
-    assert!(
-        delivery.contains(r#"<p class="wrap-anywhere">x@example.com</p>"#),
-        "{delivery}"
-    );
-    assert!(delivery.contains(r#"<option selected="selected">2026</option>"#));
-    let none = text(
-        send(
-            &app,
-            Method::GET,
-            "/admin/EmailsForDeliveryInfo?year=2024",
-            &promoter,
-            &[],
-        )
-        .await?,
-    )
-    .await?;
-    assert!(none.contains(r#"<p class="wrap-anywhere"></p>"#));
-    let newsletter = text(
-        send(
-            &app,
-            Method::GET,
-            "/admin/EmailsForNewsLetter",
-            &promoter,
-            &[],
-        )
-        .await?,
-    )
-    .await?;
-    assert!(
-        newsletter.contains(
-            r#"<p class="wrap-anywhere">vanha@example.com, x@example.com, ääni@example.fi</p>"#
-        ),
-        "{newsletter}"
-    );
-    assert!(newsletter.contains("Peru uutiskirjeen tilaus: /Unsubscribe"));
-
-    let driver = user_with(&db, "driver@example.com", (false, true, false)).await?;
-    for uri in [
-        "/admin/EmailsForNewsLetter",
-        "/admin/EmailsForDeliveryInfo",
-        "/admin/Customers",
-    ] {
-        let response = send(&app, Method::GET, uri, &driver, &[]).await?;
-        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{uri}");
-    }
-    Ok(())
+    .fetch_all(db)
+    .await
 }
 
 async fn a_producer(db: &PgPool, name: &str) -> sqlx::Result<Uuid> {
@@ -2826,9 +2747,9 @@ async fn customers_past_the_accounting_period_are_cleared(db: PgPool) -> TestRes
         .fetch_one(&db)
         .await?;
     assert_eq!(orders, 5);
-    // The newsletter still has the reader; the delivery list no empties
+    // The newsletter still has the reader
     assert!(
-        bosco_web::db::newsletter_emails(&db)
+        newsletter_readers(&db)
             .await?
             .contains(&"lauri@example.com".to_string())
     );
@@ -2907,10 +2828,7 @@ async fn a_customer_who_asks_is_erased(db: PgPool) -> TestResult {
     .await?;
     assert!(!subscribed && unsubscribed);
     assert_eq!(job_errors(&db, ordered).await?, [None]);
-    assert_eq!(
-        bosco_web::db::newsletter_emails(&db).await?,
-        ["ilkka@example.com"]
-    );
+    assert_eq!(newsletter_readers(&db).await?, ["ilkka@example.com"]);
     assert!(details(&db, other).await?.is_some());
 
     // Erasing again only touches this row, the email being gone
@@ -3223,11 +3141,7 @@ async fn the_lists_by_pickup_point(db: PgPool) -> TestResult {
         async move { text(send(&app, Method::GET, &uri, &session, &[]).await?).await }
     };
     // Without points, nothing of them
-    for uri in [
-        "/admin/Orders",
-        "/admin/EmailsForDeliveryInfo",
-        "/admin/OrderedProducts",
-    ] {
+    for uri in ["/admin/Orders", "/admin/OrderedProducts"] {
         let page = page(uri.to_string()).await?;
         assert!(!page.to_lowercase().contains("pickup"), "{page}");
     }
@@ -3254,10 +3168,10 @@ async fn the_lists_by_pickup_point(db: PgPool) -> TestResult {
     assert!(list.contains("<td>Bertta Aalto</td><td>Helsinki</td><td>Turku</td>"));
     assert!(list.contains("<td>Cecilia Aalto</td><td>Helsinki</td><td></td>"));
     let none = "none".to_string();
-    for (point, name, email) in [
-        (helsinki.to_string(), "Aino Aalto", "aino@example.com"),
-        (turku.to_string(), "Bertta Aalto", "bertta@example.com"),
-        (none, "Cecilia Aalto", "cecilia@example.com"),
+    for (point, name) in [
+        (helsinki.to_string(), "Aino Aalto"),
+        (turku.to_string(), "Bertta Aalto"),
+        (none, "Cecilia Aalto"),
     ] {
         let list = page(format!("/admin/Orders?pickupPoint={point}")).await?;
         assert_eq!(customers(&list), [name]);
@@ -3265,16 +3179,7 @@ async fn the_lists_by_pickup_point(db: PgPool) -> TestResult {
             list.contains(&format!(r#"<option value="{point}" selected="selected">"#)),
             "{list}"
         );
-        let emails = page(format!("/admin/EmailsForDeliveryInfo?pickupPoint={point}")).await?;
-        assert!(
-            emails.contains(&format!(r#"<p class="wrap-anywhere">{email}</p>"#)),
-            "{emails}"
-        );
     }
-    let emails = page("/admin/EmailsForDeliveryInfo?pickupPoint=".to_string()).await?;
-    assert!(emails.contains(
-        r#"<p class="wrap-anywhere">aino@example.com, bertta@example.com, cecilia@example.com</p>"#
-    ));
 
     // A column for each point with orders that year
     let products = page("/admin/OrderedProducts".to_string()).await?;
@@ -3291,7 +3196,7 @@ async fn the_lists_by_pickup_point(db: PgPool) -> TestResult {
     let products = page("/admin/OrderedProducts?year=2025".to_string()).await?;
     assert!(products.contains("<p>No orders.</p>"));
 
-    for uri in ["/admin/Orders", "/admin/EmailsForDeliveryInfo"] {
+    for uri in ["/admin/Orders"] {
         for bad in ["turku".to_string(), Uuid::from_u128(7).to_string()] {
             let uri = format!("{uri}?pickupPoint={bad}");
             let response = send(&app, Method::GET, &uri, &promoter, &[]).await?;

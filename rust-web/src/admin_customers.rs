@@ -2,8 +2,6 @@
 //! - the list, one per name, A to Z by the last name, each name's newest
 //! - a customer's page, and the forms to add one, edit one and delete one
 //!   that has no orders; admins only
-//! - the email lists: the year's customers', to tell them when their order
-//!   is delivered, and those who get the newsletter's
 //! - taking a customer's email off the newsletter, when they ask the admin,
 //!   or putting them back on it
 //! - everything the database has of a customer, for a request to see it
@@ -27,7 +25,7 @@ use maud::{Markup, html};
 use uuid::Uuid;
 
 use crate::admin::{self, Crumb};
-use crate::admin_orders::{Filter, date_time, point_select, year_select};
+use crate::admin_orders::date_time;
 use crate::db::{self, AdminCustomer, NewCustomer};
 use crate::permission::Permission;
 use crate::session::{FLASH_ERROR, FLASH_SUCCESS, Session};
@@ -589,69 +587,6 @@ pub async fn delete_by_post(
         return Ok(StatusCode::METHOD_NOT_ALLOWED.into_response());
     }
     delete(state, headers, uri, query).await
-}
-
-/// The emails of the year's customers, comma-separated to paste into an
-/// email's recipients: to tell them their order is on its way, or where and
-/// when to collect it, of one pickup point's if chosen
-pub async fn delivery_emails(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    uri: Uri,
-    Query(params): Query<Vec<(String, String)>>,
-) -> Result<Response> {
-    let session = match require(&state, &headers, &uri, Permission::SeeEmailLists).await? {
-        Ok(session) => session,
-        Err(response) => return Ok(response),
-    };
-    let Some(filter) = Filter::parse(&params) else {
-        return Ok(StatusCode::BAD_REQUEST.into_response());
-    };
-    let years = db::order_years(&state.db).await?;
-    let year = filter.year.unwrap_or(*years.end());
-    let points = db::pickup_points(&state.db).await?;
-    if !filter.knows_point(&points) {
-        return Ok(StatusCode::BAD_REQUEST.into_response());
-    }
-    let emails = db::delivery_emails(&state.db, year, filter.at).await?;
-    let content = html! {
-        (admin::breadcrumb(&[
-            Crumb::link("Home", admin::WELCOME),
-            Crumb::text("Emails for delivery info"),
-        ]))
-        form method="GET" action="/admin/EmailsForDeliveryInfo" {
-            (year_select(years, year))
-            (point_select(&points, filter.at, true))
-        }
-        p.wrap-anywhere { (emails.join(", ")) }
-    };
-    Ok(admin::page(&state, session, &content))
-}
-
-/// Every customer's email, comma-separated, for the newsletter
-pub async fn newsletter_emails(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    uri: Uri,
-) -> Result<Response> {
-    let session = match require(&state, &headers, &uri, Permission::SeeEmailLists).await? {
-        Ok(session) => session,
-        Err(response) => return Ok(response),
-    };
-    let emails = db::newsletter_emails(&state.db).await?;
-    let content = html! {
-        (admin::breadcrumb(&[
-            Crumb::link("Home", admin::WELCOME),
-            Crumb::text("Emails for the newsletter"),
-        ]))
-        p { "Those who asked for the newsletter and haven't unsubscribed. Put this at the end of every newsletter:" }
-        blockquote class="my-4 pl-4 border-l-4 text-gray-700 wrap-anywhere" {
-            (crate::l10n::Text::Unsubscribe.text(state.site.locale)) ": "
-            (state.site.base_url.as_deref().unwrap_or("").trim_end_matches('/')) "/Unsubscribe"
-        }
-        p.wrap-anywhere { (emails.join(", ")) }
-    };
-    Ok(admin::page(&state, session, &content))
 }
 
 fn data_path(id: Uuid, text: bool) -> String {

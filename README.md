@@ -367,8 +367,9 @@ A login has one or more roles, and may do whatever any of them allows
 - deliverer: sees orders and their details, takes orders for customers in
   the admin and marks orders delivered; only those of their own pickup
   points, once points have deliverers;
-- promoter: sees orders and their details, the email lists and all ordered
-  products (how much of each was ordered, per year), and edits
+- promoter: sees orders and their details and all ordered products (how
+  much of each was ordered, per year), writes and sends the letters to
+  the newsletter's readers and to those waiting for their order, and edits
   the shop's texts, e.g. to translate them: products' names, descriptions
   and packages, producers' subjects and descriptions. Not prices, producer
   names, or which products and producers there are and are shown. They also

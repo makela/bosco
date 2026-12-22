@@ -875,14 +875,6 @@ pub fn app(state: Arc<AppState>) -> Router {
             get(admin_customers::erase_form).post(admin_customers::erase),
         )
         .route(
-            "/admin/EmailsForDeliveryInfo",
-            get(admin_customers::delivery_emails).post(admin_customers::delivery_emails),
-        )
-        .route(
-            "/admin/EmailsForNewsLetter",
-            get(admin_customers::newsletter_emails).post(admin_customers::newsletter_emails),
-        )
-        .route(
             "/admin/UpdateNewsletterCustomer",
             post(admin_customers::update_newsletter),
         )

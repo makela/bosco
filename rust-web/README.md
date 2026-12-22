@@ -36,7 +36,7 @@ emails keep working, and the markup and classes are the same, so
   `Admin/Controller/WelcomeMessages.hs` and `PaymentInstructions.hs`, with
   IHP's generated forms
 - `src/query.rs`: reading an address's query string as IHP does
-- `src/admin_customers.rs`: the customers and the email lists, from
+- `src/admin_customers.rs`: the customers, from
   `Admin/Controller/Customers.hs`
 - `src/admin_producers.rs`: the producers, from
   `Admin/Controller/Producers.hs`, with the text history of
@@ -131,8 +131,9 @@ IHP app's own tests of `Web/` (`Test/Web`), ported.
 - **The customer list** shows each name once, as IHP's did, but as the
   name's newest customer (the latest email and phone); IHP showed
   whichever the database gave.
-- **The email lists** have a breadcrumb back to the start, as the other
-  admin pages.
+- **The email lists** of IHP, the year's customers' and the newsletter's to
+  paste into an email, are gone: the letters (`src/admin_newsletters.rs`)
+  send to the same people from the site.
 - **A product's form** lists the producers as the order form does, Bosco
   Falconeria first, then A to Z (IHP's in the database's order), and says
   what to fix in plain words; a product of a producer that doesn't exist

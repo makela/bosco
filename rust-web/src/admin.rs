@@ -366,16 +366,6 @@ const MENU: &[(Permission, &str, &str)] = &[
     ),
     (Permission::ManageShop, "Customers", "/admin/Customers"),
     (
-        Permission::SeeEmailLists,
-        "Emails for delivery info",
-        "/admin/EmailsForDeliveryInfo",
-    ),
-    (
-        Permission::SeeEmailLists,
-        "Emails for the newsletter",
-        "/admin/EmailsForNewsLetter",
-    ),
-    (
         Permission::SendNewsletters,
         "Letters",
         crate::admin_newsletters::LIST,

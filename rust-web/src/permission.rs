@@ -19,7 +19,6 @@ pub enum Permission {
     /// Mark invoiced or paid, cancel, move to another pickup point, email
     /// the invoice again
     ManageOrders,
-    SeeEmailLists,
     /// All ordered products: how much of each was ordered, per year
     SeeOrderedProducts,
     /// Product names, descriptions and packages, producers' subjects and
@@ -40,7 +39,6 @@ use Permission::*;
 const DELIVERER: &[Permission] = &[SeeOrders, CreateOrders, MarkDelivered];
 const PROMOTER: &[Permission] = &[
     SeeOrders,
-    SeeEmailLists,
     SeeOrderedProducts,
     EditShopTexts,
     ManagePublishedTexts,
@@ -103,12 +101,11 @@ pub fn parse_roles(text: &str) -> Result<Roles, String> {
 mod tests {
     use super::*;
 
-    const ALL: [Permission; 8] = [
+    const ALL: [Permission; 7] = [
         SeeOrders,
         CreateOrders,
         MarkDelivered,
         ManageOrders,
-        SeeEmailLists,
         SeeOrderedProducts,
         EditShopTexts,
         ManageShop,
@@ -136,7 +133,7 @@ mod tests {
         );
         assert_eq!(
             allowed(roles(false, false, true)),
-            [SeeOrders, SeeEmailLists, SeeOrderedProducts, EditShopTexts]
+            [SeeOrders, SeeOrderedProducts, EditShopTexts]
         );
         assert_eq!(
             allowed(roles(false, true, true)),
@@ -144,7 +141,6 @@ mod tests {
                 SeeOrders,
                 CreateOrders,
                 MarkDelivered,
-                SeeEmailLists,
                 SeeOrderedProducts,
                 EditShopTexts
             ]

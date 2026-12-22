@@ -1441,51 +1441,9 @@ pub async fn delete_customer(db: &PgPool, id: Uuid) -> sqlx::Result<bool> {
     Ok(deleted.rows_affected() == 1)
 }
 
-/// The emails in lower case, each once, A to Z, as the IHP app made its
-/// lists: lower-cased here, as PostgreSQL leaves ä and the like alone in a
-/// database without a locale
-fn email_list(emails: Vec<String>) -> Vec<String> {
-    // An erased customer's email is empty
-    let mut emails: Vec<String> = emails
-        .iter()
-        .filter(|email| !email.trim().is_empty())
-        .map(|email| email.to_lowercase())
-        .collect();
-    emails.sort();
-    emails.dedup();
-    emails
-}
-
-/// The emails of the year's customers, who get to know when their order is
-/// delivered: of the orders collected `at` that weren't cancelled (the year
-/// in UTC)
-pub async fn delivery_emails(db: &PgPool, year: i32, at: AtPoint) -> sqlx::Result<Vec<String>> {
-    let (anywhere, point) = at.binds();
-    let emails = sqlx::query_scalar(
-        "SELECT email FROM orders JOIN customers ON customers.id = orders.customer_id
-         WHERE cancelled_at IS NULL
-           AND ordered_at >= make_timestamptz($1, 1, 1, 0, 0, 0, 'UTC')
-           AND ordered_at < make_timestamptz($1 + 1, 1, 1, 0, 0, 0, 'UTC')
-           AND ($2 OR pickup_point_id IS NOT DISTINCT FROM $3)",
-    )
-    .bind(year)
-    .bind(anywhere)
-    .bind(point)
-    .fetch_all(db)
-    .await?;
-    Ok(email_list(emails))
-}
-
-/// The emails of those who get the newsletter
-pub async fn newsletter_emails(db: &PgPool) -> sqlx::Result<Vec<String>> {
-    let emails = sqlx::query_scalar("SELECT email FROM customers WHERE subscribed_at IS NOT NULL")
-        .fetch_all(db)
-        .await?;
-    Ok(email_list(emails))
-}
-
-/// An email as the lists compare them: trimmed and in lower case, in Rust,
-/// see `email_list`
+/// An email as the newsletter compares them: trimmed and in lower case, in
+/// Rust, as PostgreSQL leaves ä and the like alone in a database without a
+/// locale
 pub(crate) fn same_email(a: &str, b: &str) -> bool {
     a.trim().to_lowercase() == b.trim().to_lowercase()
 }
