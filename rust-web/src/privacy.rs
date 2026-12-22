@@ -35,7 +35,8 @@ Tietosuoja-asiat: [tilan sähköpostiosoite]
 ## Kuka näkee tietosi
 
 - Bosco Falconeria.
-- Tilaukset Suomessa keräävät ja toimittavat paikalliset järjestäjät [nimi ja yhteystiedot]. He käsittelevät tietoja tilan puolesta ja vain tilauksia ja toimituksia varten (henkilötietojen käsittelijät, 28 artikla). [Noutopaikan jakelija näkee vain oman noutopaikkansa tilaukset.]
+- Tilaukset Suomessa keräävät ja toimittavat paikalliset järjestäjät [nimi ja yhteystiedot]. He käsittelevät tietoja tilan puolesta ja vain tilauksia, toimituksia ja uutiskirjettä varten (henkilötietojen käsittelijät, 28 artikla). [Noutopaikan jakelija näkee vain oman noutopaikkansa tilaukset.]
+- Jos vastaat uutiskirjeeseen tai tilaustasi koskevaan kirjeeseen, vastauksesi menee sille, joka kirjoitti kirjeen tilan puolesta: tilalle itselleen tai jollekulle edellä mainituista paikallisista järjestäjistä. Vastaustasi käytetään vain sinulle vastaamiseen.
 - Palvelin-, varmuuskopio- ja sähköpostipalvelut [palveluntarjoajat], jotka ovat EU:ssa. Varmuuskopiot ovat salattuja, eikä niiden säilyttäjä voi lukea niitä. Tietoja ei siirretä EU:n ja ETA:n ulkopuolelle.
 
 Emme myy tietojasi emmekä anna niitä muiden markkinointiin.
@@ -76,7 +77,8 @@ Privacy contact: [the farm's email address]
 ## Who sees your details
 
 - Bosco Falconeria.
-- The local organizers who collect and deliver the orders in [country]: [name and contact details]. They handle your details on the farm's behalf, only for orders and deliveries (processors, Article 28). [A pickup point's deliverer sees only that point's orders.]
+- The local organizers who collect and deliver the orders in [country]: [name and contact details]. They handle your details on the farm's behalf, only for orders, deliveries and the newsletter (processors, Article 28). [A pickup point's deliverer sees only that point's orders.]
+- If you reply to a newsletter or to a letter about your order, your reply goes to whoever wrote the letter on the farm's behalf: the farm itself or one of the local organizers above. Your reply is used only to answer you.
 - The server, backup and email services, [providers], in the EU. The backups are encrypted, and their keeper can't read them. Your details aren't transferred outside the EU and EEA.
 
 We never sell your details or give them to others for their marketing.
@@ -117,7 +119,8 @@ Contact pour la protection des données : [adresse e-mail de l'exploitation]
 ## Qui voit vos données
 
 - Bosco Falconeria.
-- Les organisateurs locaux qui recueillent et livrent les commandes en [pays] : [nom et coordonnées]. Ils traitent vos données pour le compte de l'exploitation, uniquement pour les commandes et les livraisons (sous-traitants, article 28). [Le livreur d'un point de retrait ne voit que les commandes de ce point.]
+- Les organisateurs locaux qui recueillent et livrent les commandes en [pays] : [nom et coordonnées]. Ils traitent vos données pour le compte de l'exploitation, uniquement pour les commandes, les livraisons et la newsletter (sous-traitants, article 28). [Le livreur d'un point de retrait ne voit que les commandes de ce point.]
+- Si vous répondez à une newsletter ou à une lettre sur votre commande, votre réponse va à la personne qui a écrit la lettre pour le compte de l'exploitation : l'exploitation elle-même ou l'un des organisateurs locaux ci-dessus. Votre réponse ne sert qu'à vous répondre.
 - Les services d'hébergement, de sauvegarde et d'e-mail, [prestataires], situés dans l'UE. Les sauvegardes sont chiffrées, et leur hébergeur ne peut pas les lire. Vos données ne sont pas transférées hors de l'UE et de l'EEE.
 
 Nous ne vendons jamais vos données et ne les cédons à personne pour son marketing.

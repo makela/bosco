@@ -297,7 +297,7 @@ let
             type = lib.types.nullOr lib.types.str;
             default = "Olive Oil Bosco Falconeria <oliveoil@boscofalconeria.it>";
             example = "Example Shop <shop@example.com>";
-            description = "Where replies to the order emails go (MAIL_REPLY_TO), or null for the sender.";
+            description = "Where replies to the order emails go (MAIL_REPLY_TO), or null for the sender. A letter from the admin has a reply address of its own.";
           };
         };
 

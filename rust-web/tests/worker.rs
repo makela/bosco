@@ -351,9 +351,12 @@ async fn newsletter(db: &PgPool, emails: &[&str]) -> Result<Uuid, Box<dyn std::e
     let text = "Oliivit **kypsyvat**\n\n![Puu](/pictures/1.jpg)";
     let id = newsletters::create(
         db,
-        bosco_web::newsletters::Audience::Readers,
-        "Sadonkorjuu",
-        text,
+        &bosco_web::newsletters::Letter {
+            to: bosco_web::newsletters::Audience::Readers,
+            reply_to: "kirjoittaja@example.com",
+            subject: "Sadonkorjuu",
+            text,
+        },
     )
     .await?;
     let draft = newsletters::find(db, id).await?.ok_or("no draft")?;
@@ -563,7 +566,16 @@ async fn a_letter_about_the_orders_goes_to_those_still_waiting(db: PgPool) -> Te
     let sender = worker(&db, Mailer::Stub(stub.clone()));
     for delivered in [false, true] {
         let to = newsletters::Audience::Orderers(None);
-        let id = newsletters::create(&db, to, "Toimitus", "Huomenna").await?;
+        let id = newsletters::create(
+            &db,
+            &bosco_web::newsletters::Letter {
+                to,
+                reply_to: "kirjoittaja@example.com",
+                subject: "Toimitus",
+                text: "Huomenna",
+            },
+        )
+        .await?;
         let draft = newsletters::find(&db, id).await?.ok_or("no draft")?;
         let count = newsletters::start(&db, id, user, draft.last_modified_at).await?;
         assert_eq!(count, Some(1));
@@ -580,5 +592,74 @@ async fn a_letter_about_the_orders_goes_to_those_still_waiting(db: PgPool) -> Te
     let message = stub.messages().await[0].1.clone();
     assert!(message.contains("you have ordered"), "{message}");
     assert!(!message.contains("nsubscribe"), "{message}");
+    Ok(())
+}
+
+/// Replies go where the letter says, its writer's address; a letter written
+/// before letters had one uses the instance's MAIL_REPLY_TO. The letter comes
+/// from the site's own address either way.
+#[sqlx::test(migrations = false)]
+async fn replies_go_to_the_letters_writer(db: PgPool) -> TestResult {
+    let product = shop(&db).await?;
+    order(&db, &product).await?;
+    let user: Uuid = sqlx::query_scalar(
+        "INSERT INTO users (email, password_hash) VALUES ('boss@example.com', 'x') RETURNING id",
+    )
+    .fetch_one(&db)
+    .await?;
+    let stub = AsyncStubTransport::new_ok();
+    let mut sender = worker(&db, Mailer::Stub(stub.clone()));
+    sender.addresses = bosco_web::mail::Addresses::parse(
+        Some("Bosco <tilaus@example.fi>"),
+        Some("tila@example.fi"),
+    )?;
+    for written in ["Promoottori <kirjoittaja@example.com>", ""] {
+        let id = newsletters::create(
+            &db,
+            &newsletters::Letter {
+                to: newsletters::Audience::Orderers(None),
+                reply_to: written,
+                subject: "Toimitus",
+                text: "Huomenna",
+            },
+        )
+        .await?;
+        if written.is_empty() {
+            sqlx::query("UPDATE newsletters SET reply_to = NULL WHERE id = $1")
+                .bind(id)
+                .execute(&db)
+                .await?;
+        }
+        let draft = newsletters::find(&db, id).await?.ok_or("no draft")?;
+        newsletters::start(&db, id, user, draft.last_modified_at).await?;
+        minutes_later(&db, 60).await?;
+        assert!(sender.send_next_newsletter().await?);
+    }
+    let headers: Vec<String> = stub
+        .messages()
+        .await
+        .into_iter()
+        .map(|(_, message)| {
+            message
+                .split("\r\n\r\n")
+                .next()
+                .unwrap_or_default()
+                .to_string()
+        })
+        .collect();
+    let [writers, old] = &headers[..] else {
+        panic!("two letters: {headers:?}")
+    };
+    for headers in [writers, old] {
+        assert!(
+            headers.contains("From: Bosco <tilaus@example.fi>"),
+            "{headers}"
+        );
+    }
+    assert!(
+        writers.contains("Reply-To: Promoottori <kirjoittaja@example.com>"),
+        "{writers}"
+    );
+    assert!(old.contains("Reply-To: tila@example.fi"), "{old}");
     Ok(())
 }

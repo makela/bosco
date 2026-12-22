@@ -60,6 +60,9 @@ pub struct Newsletter {
     pickup_point_id: Option<Uuid>,
     /// The pickup point's name, when it's for one's orders
     pub pickup_point: Option<String>,
+    /// Where replies go; for a letter written before it had one, the
+    /// instance's MAIL_REPLY_TO
+    pub reply_to: Option<String>,
 }
 
 impl Newsletter {
@@ -69,7 +72,7 @@ impl Newsletter {
 }
 
 const COLUMNS: &str = "id, subject, text, created_at, last_modified_at, sent_at, stopped_at,
-    to_orderers, pickup_point_id,
+    to_orderers, pickup_point_id, reply_to,
     (SELECT name FROM pickup_points WHERE pickup_points.id = pickup_point_id) AS pickup_point";
 
 /// How the sending goes
@@ -100,6 +103,8 @@ pub struct DueEmail {
     pub text: String,
     to_orderers: bool,
     pickup_point_id: Option<Uuid>,
+    /// Where replies go, see `Newsletter::reply_to`
+    pub reply_to: Option<String>,
 }
 
 impl DueEmail {
@@ -126,40 +131,44 @@ pub async fn find(db: &PgPool, id: Uuid) -> sqlx::Result<Option<Newsletter>> {
     .await
 }
 
+/// What a draft has: whom it's for, where replies go, and what it says
+pub struct Letter<'a> {
+    pub to: Audience,
+    pub reply_to: &'a str,
+    pub subject: &'a str,
+    pub text: &'a str,
+}
+
 /// A new draft
-pub async fn create(db: &PgPool, to: Audience, subject: &str, text: &str) -> sqlx::Result<Uuid> {
-    let (to_orderers, point) = to.columns();
+pub async fn create(db: &PgPool, letter: &Letter<'_>) -> sqlx::Result<Uuid> {
+    let (to_orderers, point) = letter.to.columns();
     sqlx::query_scalar(
-        "INSERT INTO newsletters (subject, text, to_orderers, pickup_point_id)
-         VALUES ($1, $2, $3, $4) RETURNING id",
+        "INSERT INTO newsletters (subject, text, to_orderers, pickup_point_id, reply_to)
+         VALUES ($1, $2, $3, $4, $5) RETURNING id",
     )
-    .bind(subject)
-    .bind(text)
+    .bind(letter.subject)
+    .bind(letter.text)
     .bind(to_orderers)
     .bind(point)
+    .bind(letter.reply_to)
     .fetch_one(db)
     .await
 }
 
 /// Changes a draft; false if it was sent meanwhile
-pub async fn update(
-    db: &PgPool,
-    id: Uuid,
-    to: Audience,
-    subject: &str,
-    text: &str,
-) -> sqlx::Result<bool> {
-    let (to_orderers, point) = to.columns();
+pub async fn update(db: &PgPool, id: Uuid, letter: &Letter<'_>) -> sqlx::Result<bool> {
+    let (to_orderers, point) = letter.to.columns();
     let updated = sqlx::query(
         "UPDATE newsletters SET subject = $2, text = $3, to_orderers = $4, pickup_point_id = $5,
-             last_modified_at = NOW()
+             reply_to = $6, last_modified_at = NOW()
          WHERE id = $1 AND sent_at IS NULL",
     )
     .bind(id)
-    .bind(subject)
-    .bind(text)
+    .bind(letter.subject)
+    .bind(letter.text)
     .bind(to_orderers)
     .bind(point)
+    .bind(letter.reply_to)
     .execute(db)
     .await?;
     Ok(updated.rows_affected() == 1)
@@ -465,7 +474,7 @@ pub async fn next_email(db: &PgPool, per_hour: u32) -> sqlx::Result<Option<DueEm
              ORDER BY e.is_test DESC, e.tried_at NULLS FIRST, e.created_at, lower(e.email)
              LIMIT 1 FOR UPDATE OF e SKIP LOCKED)
          RETURNING newsletter_emails.id, email, is_test, subject, text, to_orderers,
-                   pickup_point_id"
+                   pickup_point_id, reply_to"
     )))
     .bind(MAX_ATTEMPTS)
     .bind(RETRY_MINUTES)

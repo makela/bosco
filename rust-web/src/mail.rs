@@ -196,9 +196,19 @@ pub fn newsletter_mail(
     );
     let header =
         |name, value: String| HeaderValue::new(HeaderName::new_from_ascii_str(name), value);
+    // The letter's own, or the instance's for one written before it had one
+    let reply_to = match &email.reply_to {
+        Some(reply_to) => Some(
+            reply_to
+                .trim()
+                .parse::<Mailbox>()
+                .map_err(|e| format!("the letter's reply address isn't an address: {e}"))?,
+        ),
+        None => addresses.reply_to.clone(),
+    };
     let mut message = Message::builder().from(addresses.from.clone());
-    if let Some(reply_to) = &addresses.reply_to {
-        message = message.reply_to(reply_to.clone());
+    if let Some(reply_to) = reply_to {
+        message = message.reply_to(reply_to);
     }
     if let Some(code) = code {
         let link = leave_link(site_url, code);

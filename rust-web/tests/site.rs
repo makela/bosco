@@ -1266,9 +1266,12 @@ async fn a_newsletter_emails_link_takes_its_reader_off(db: PgPool) -> TestResult
     schema(&db).await?;
     let newsletter = bosco_web::newsletters::create(
         &db,
-        bosco_web::newsletters::Audience::Readers,
-        "Sato",
-        "![Puu](/pictures/1.jpg)",
+        &bosco_web::newsletters::Letter {
+            to: bosco_web::newsletters::Audience::Readers,
+            reply_to: "kirjoittaja@example.com",
+            subject: "Sato",
+            text: "![Puu](/pictures/1.jpg)",
+        },
     )
     .await?;
     let mut codes = Vec::new();

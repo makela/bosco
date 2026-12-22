@@ -194,8 +194,23 @@ fn audience(newsletter: &Newsletter) -> String {
 #[derive(Default)]
 struct Draft {
     to: Option<Audience>,
+    /// Where replies go: at first the writer's login email
+    reply_to: String,
     subject: String,
     text: String,
+}
+
+/// Whether replies can go to `address`
+fn is_address(address: &str) -> bool {
+    !address.is_empty() && address.parse::<lettre::message::Mailbox>().is_ok()
+}
+
+/// Where a letter's replies go, as its pages tell it
+fn replies(newsletter: &Newsletter) -> &str {
+    newsletter
+        .reply_to
+        .as_deref()
+        .unwrap_or("the site's own reply address")
 }
 
 impl Draft {
@@ -212,6 +227,7 @@ impl Draft {
                     .find(|p| p.id.to_string() == point)
                     .map(|p| Audience::Orderers(Some(p.id))),
             },
+            reply_to: get("reply_to").trim().to_string(),
             subject: get("subject")
                 .split_whitespace()
                 .collect::<Vec<_>>()
@@ -220,10 +236,17 @@ impl Draft {
         }
     }
 
-    /// Whom it's for, when everything is there
-    fn complete(&self) -> Option<Audience> {
-        self.to
-            .filter(|_| !self.subject.is_empty() && !self.text.trim().is_empty())
+    /// The letter, when everything is there
+    fn complete(&self) -> Option<newsletters::Letter<'_>> {
+        let to = self.to.filter(|_| {
+            is_address(&self.reply_to) && !self.subject.is_empty() && !self.text.trim().is_empty()
+        })?;
+        Some(newsletters::Letter {
+            to,
+            reply_to: &self.reply_to,
+            subject: &self.subject,
+            text: &self.text,
+        })
     }
 }
 
@@ -270,8 +293,14 @@ fn audience_choice(to: Option<Audience>, points: &[PickupPoint], wrong: bool) ->
 
 /// The form of a draft, with what is wrong with it
 fn form(action: &str, draft: &Draft, points: &[PickupPoint], checked: bool) -> Markup {
-    let Draft { to, subject, text } = draft;
+    let Draft {
+        to,
+        reply_to,
+        subject,
+        text,
+    } = draft;
     let no_audience = checked && to.is_none();
+    let no_reply_to = checked && !is_address(reply_to);
     let no_subject = checked && subject.trim().is_empty();
     let no_text = checked && text.trim().is_empty();
     let field = |wrong: bool| {
@@ -287,12 +316,26 @@ fn form(action: &str, draft: &Draft, points: &[PickupPoint], checked: bool) -> M
         form method="POST" action=(action) class="edit-form" {
             (audience_choice(*to, points, no_audience))
             div class="flex flex-col my-6 space-y-2" {
+                label class="font-medium text-gray-700" for="newsletter_reply_to" { "Replies go to" }
+                input type="email" name="reply_to" id="newsletter_reply_to" required maxlength="200"
+                    value=(reply_to) class=(field(no_reply_to))
+                    aria-invalid=[no_reply_to.then_some("true")]
+                    aria-describedby=(if no_reply_to { "newsletter_reply_to_error newsletter_reply_to_help" } else { "newsletter_reply_to_help" })
+                    autofocus[no_reply_to && !no_audience];
+                @if no_reply_to {
+                    div.invalid-feedback #newsletter_reply_to_error { "Write the email address replies go to" }
+                }
+                p class="text-gray-600 text-sm" #newsletter_reply_to_help {
+                    "Your login email at first. Every reader sees it. The letter comes from the site's own address, and a reader's reply goes here."
+                }
+            }
+            div class="flex flex-col my-6 space-y-2" {
                 label class="font-medium text-gray-700" for="newsletter_subject" { "Subject" }
                 input type="text" name="subject" id="newsletter_subject" required maxlength="200"
                     value=(subject) class=(field(no_subject))
                     aria-invalid=[no_subject.then_some("true")]
                     aria-describedby=[no_subject.then_some("newsletter_subject_error")]
-                    autofocus[no_subject && !no_audience];
+                    autofocus[no_subject && !no_audience && !no_reply_to];
                 @if no_subject {
                     div.invalid-feedback #newsletter_subject_error { "Write a subject" }
                 }
@@ -302,7 +345,7 @@ fn form(action: &str, draft: &Draft, points: &[PickupPoint], checked: bool) -> M
                 textarea name="text" id="newsletter_text" required class=(field(no_text))
                     aria-invalid=[no_text.then_some("true")]
                     aria-describedby=[no_text.then_some("newsletter_text_error")]
-                    autofocus[no_text && !no_subject && !no_audience] { (text) }
+                    autofocus[no_text && !no_subject && !no_audience && !no_reply_to] { (text) }
                 @if no_text {
                     div.invalid-feedback #newsletter_text_error { "Write the text" }
                 }
@@ -326,12 +369,16 @@ fn new_page(draft: &Draft, points: &[PickupPoint], checked: bool) -> Markup {
 }
 
 async fn new(State(state): State<Arc<AppState>>, headers: HeaderMap, uri: Uri) -> Result<Response> {
-    let (_, session) = match require_change(&state, &headers, &uri).await? {
+    let (user, session) = match require_change(&state, &headers, &uri).await? {
         Ok(found) => found,
         Err(response) => return Ok(response),
     };
     let points = db::pickup_points(&state.db).await?;
-    let content = new_page(&Draft::default(), &points, false);
+    let draft = Draft {
+        reply_to: user.email.clone(),
+        ..Draft::default()
+    };
+    let content = new_page(&draft, &points, false);
     Ok(admin::page(&state, session, &content))
 }
 
@@ -347,11 +394,11 @@ async fn create(
     };
     let points = db::pickup_points(&state.db).await?;
     let draft = Draft::read(form, &points);
-    let Some(to) = draft.complete() else {
+    let Some(letter) = draft.complete() else {
         let content = new_page(&draft, &points, true);
         return Ok(admin::page(&state, session, &content));
     };
-    let id = newsletters::create(&state.db, to, &draft.subject, &draft.text).await?;
+    let id = newsletters::create(&state.db, &letter).await?;
     tracing::info!(newsletter = %id, user = %user.id, "wrote a newsletter");
     Ok(go(
         &state,
@@ -390,7 +437,7 @@ async fn edit(
     uri: Uri,
     Query(params): Query<Params>,
 ) -> Result<Response> {
-    let (newsletter, _, session) = match find_to_change(&state, &headers, &uri, &params).await? {
+    let (newsletter, user, session) = match find_to_change(&state, &headers, &uri, &params).await? {
         Ok(found) => found,
         Err(response) => return Ok(response),
     };
@@ -402,6 +449,8 @@ async fn edit(
     let points = db::pickup_points(&state.db).await?;
     let draft = Draft {
         to: Some(n.audience()),
+        // One written before letters had it: the editor's, as a new one's
+        reply_to: n.reply_to.clone().unwrap_or_else(|| user.email.clone()),
         subject: n.subject.clone(),
         text: n.text.clone(),
     };
@@ -423,11 +472,11 @@ async fn update(
     let id = newsletter.id;
     let points = db::pickup_points(&state.db).await?;
     let draft = Draft::read(form, &points);
-    let Some(to) = draft.complete() else {
+    let Some(letter) = draft.complete() else {
         let content = edit_page(&newsletter, &draft, &points, true);
         return Ok(admin::page(&state, session, &content));
     };
-    let updated = newsletters::update(&state.db, id, to, &draft.subject, &draft.text).await?;
+    let updated = newsletters::update(&state.db, id, &letter).await?;
     let (kind, message) = if updated {
         tracing::info!(newsletter = %id, user = %user.id, "changed a newsletter");
         (FLASH_SUCCESS, "Draft saved")
@@ -526,6 +575,7 @@ async fn show(
         (admin::breadcrumb(&crumbs))
         (emails_off(&state))
         p class="my-4" { "To: " strong { (audience(&newsletter)) } }
+        p class="my-4" { "Replies go to: " strong { (replies(&newsletter)) } }
         @if let Some(sending) = sending {
             (sending)
         } @else {
@@ -673,6 +723,7 @@ async fn email(
             Crumb::text("The email"),
         ]))
         p class="my-4" { "Subject: " strong { (newsletter.subject) } }
+        p class="my-4" { "Replies go to: " strong { (replies(&newsletter)) } }
         iframe class="email-view" title="The email" sandbox="" srcdoc=(document) {}
         p class="my-4 text-gray-600 text-sm" {
             "Mail programs differ a little in how they show it. The links do nothing here."
@@ -739,6 +790,7 @@ async fn confirm(
                 "Send “" (newsletter.subject) "” to " strong { (people(readers)) } ", "
                 (audience(&newsletter)) "? It can't be changed after that."
             }
+            p class="my-4" { "Replies go to: " strong { (replies(&newsletter)) } }
             form method="POST" action=(path("Send", newsletter.id)) {
                 // What is sent is what is shown here: see newsletters::start
                 input type="hidden" name="seen" value=(newsletter.last_modified_at.to_jiff().as_microsecond());
@@ -880,13 +932,14 @@ async fn copy(
         Ok(found) => found,
         Err(response) => return Ok(response),
     };
-    let id = newsletters::create(
-        &state.db,
-        newsletter.audience(),
-        &newsletter.subject,
-        &newsletter.text,
-    )
-    .await?;
+    // The copier writes it now, so replies go to them at first
+    let letter = newsletters::Letter {
+        to: newsletter.audience(),
+        reply_to: &user.email,
+        subject: &newsletter.subject,
+        text: &newsletter.text,
+    };
+    let id = newsletters::create(&state.db, &letter).await?;
     tracing::info!(newsletter = %id, user = %user.id, "copied a newsletter");
     Ok(go(
         &state,

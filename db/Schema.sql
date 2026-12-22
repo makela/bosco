@@ -120,7 +120,8 @@ CREATE TABLE newsletters (
     old_failed INT DEFAULT 0 NOT NULL,
     old_left INT DEFAULT 0 NOT NULL,
     to_orderers BOOLEAN DEFAULT false NOT NULL,
-    pickup_point_id UUID DEFAULT NULL
+    pickup_point_id UUID DEFAULT NULL,
+    reply_to TEXT DEFAULT NULL
 );
 CREATE TABLE newsletter_emails (
     id UUID DEFAULT uuid_generate_v4() PRIMARY KEY NOT NULL,

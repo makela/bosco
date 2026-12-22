@@ -3793,10 +3793,18 @@ async fn a_newsletter_is_written_tested_and_sent_once(db: PgPool) -> TestResult 
     let draft = |subject: &str, text: &str| {
         vec![
             ("to", "newsletter".to_string()),
+            ("reply_to", "Promo <promo@example.com>".to_string()),
             ("subject", subject.to_string()),
             ("text", text.to_string()),
         ]
     };
+
+    // Replies go to the writer's login email at first
+    let page = get("/admin/NewNewsletter".into()).await?;
+    assert!(
+        page.contains(r#"name="reply_to" id="newsletter_reply_to" required maxlength="200" value="promo@example.com""#),
+        "{page}"
+    );
 
     // Both are needed, and what was written stays in the form
     let refused = post("/admin/CreateNewsletter".into(), draft("", "Hei")).await?;
@@ -3804,10 +3812,24 @@ async fn a_newsletter_is_written_tested_and_sent_once(db: PgPool) -> TestResult 
     let page = text(refused).await?;
     assert!(page.contains("Write a subject") && page.contains(">Hei</textarea>"));
     assert!(!page.contains("Write the text") && !page.contains("Choose who gets it"));
-    let nobody = vec![("subject", "Sato".to_string()), ("text", "Hei".to_string())];
+    let nobody = vec![
+        ("reply_to", "promo@example.com".to_string()),
+        ("subject", "Sato".to_string()),
+        ("text", "Hei".to_string()),
+    ];
     let page = text(post("/admin/CreateNewsletter".into(), nobody).await?).await?;
     assert!(page.contains("Choose who gets it"), "{page}");
     assert!(!page.contains(" checked"), "{page}");
+    assert!(!page.contains("Write the email address"), "{page}");
+    for wrong in ["", "promo", "a@b@example.com"] {
+        let mut form = draft("Sato", "Hei");
+        form[1].1 = wrong.to_string();
+        let page = text(post("/admin/CreateNewsletter".into(), form).await?).await?;
+        assert!(
+            page.contains("Write the email address replies go to"),
+            "{wrong}: {page}"
+        );
+    }
 
     post(
         "/admin/CreateNewsletter".into(),
@@ -3819,6 +3841,10 @@ async fn a_newsletter_is_written_tested_and_sent_once(db: PgPool) -> TestResult 
     let page = get(show.clone()).await?;
     assert!(page.contains("<strong>kypsyvat</strong>"), "{page}");
     assert!(page.contains("Send a test to promo@example.com"));
+    assert!(
+        page.contains("Replies go to: <strong>Promo &lt;promo@example.com&gt;</strong>"),
+        "{page}"
+    );
     assert!(
         get("/admin/Newsletters".into())
             .await?
@@ -3837,6 +3863,7 @@ async fn a_newsletter_is_written_tested_and_sent_once(db: PgPool) -> TestResult 
     let confirm = format!("/admin/SendNewsletter?newsletterId={id}");
     let page = get(confirm.clone()).await?;
     assert!(page.contains("Send to 2 people"), "{page}");
+    assert!(page.contains("Replies go to: <strong>Promo"), "{page}");
     let old = seen(&page).to_string();
     post(
         format!("/admin/UpdateNewsletter?newsletterId={id}"),
@@ -3915,6 +3942,13 @@ async fn a_newsletter_is_written_tested_and_sent_once(db: PgPool) -> TestResult 
     post(format!("/admin/CopyNewsletter?newsletterId={id}"), vec![]).await?;
     let copy = newsletter(&db).await?;
     assert_ne!(copy, id);
+    // To the copier at first, whoever wrote the letter
+    let reply_to: Option<String> =
+        sqlx::query_scalar("SELECT reply_to FROM newsletters WHERE id = $1")
+            .bind(copy)
+            .fetch_one(&db)
+            .await?;
+    assert_eq!(reply_to.as_deref(), Some("promo@example.com"));
     send(
         &app,
         Method::DELETE,
@@ -3956,9 +3990,12 @@ async fn newsletters_are_not_for_deliverers_nor_written_in_a_demo(db: PgPool) ->
     readers(&db, &["anna@example.com"]).await?;
     let id = bosco_web::newsletters::create(
         &db,
-        bosco_web::newsletters::Audience::Readers,
-        "Sato",
-        "Hei",
+        &bosco_web::newsletters::Letter {
+            to: bosco_web::newsletters::Audience::Readers,
+            reply_to: "kirjoittaja@example.com",
+            subject: "Sato",
+            text: "Hei",
+        },
     )
     .await?;
     let show = format!("/admin/ShowNewsletter?newsletterId={id}");
@@ -4005,9 +4042,12 @@ async fn the_email_can_be_seen_before_sending(db: PgPool) -> TestResult {
     let written = "Hei **lukija** \"><script>alert(1)</script>";
     let id = bosco_web::newsletters::create(
         &db,
-        bosco_web::newsletters::Audience::Readers,
-        "Sato",
-        written,
+        &bosco_web::newsletters::Letter {
+            to: bosco_web::newsletters::Audience::Readers,
+            reply_to: "kirjoittaja@example.com",
+            subject: "Sato",
+            text: written,
+        },
     )
     .await?;
     let uri = format!("/admin/EmailNewsletter?newsletterId={id}");
@@ -4027,9 +4067,12 @@ async fn newsletters_sent_to_a_customer_are_theirs_to_see_and_erase(db: PgPool) 
     readers(&db, &["anna@example.com", "b@example.com"]).await?;
     let id = bosco_web::newsletters::create(
         &db,
-        bosco_web::newsletters::Audience::Readers,
-        "Sadonkorjuu",
-        "Hei",
+        &bosco_web::newsletters::Letter {
+            to: bosco_web::newsletters::Audience::Readers,
+            reply_to: "kirjoittaja@example.com",
+            subject: "Sadonkorjuu",
+            text: "Hei",
+        },
     )
     .await?;
     let draft = bosco_web::newsletters::find(&db, id).await?.ok_or("none")?;
@@ -4103,7 +4146,12 @@ async fn a_letter_to_those_waiting_for_their_order(db: PgPool) -> TestResult {
         ("orders", "2 people"),
         (&turku, "1 person"),
     ] {
-        let form = [("to", to), ("subject", "Toimitus"), ("text", "Hei")];
+        let form = [
+            ("to", to),
+            ("reply_to", "boss@example.com"),
+            ("subject", "Toimitus"),
+            ("text", "Hei"),
+        ];
         send(&app, Method::POST, "/admin/CreateNewsletter", &boss, &form).await?;
         let uri = format!(
             "/admin/SendNewsletter?newsletterId={}",

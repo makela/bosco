@@ -162,7 +162,9 @@ The worker sends each order's invoice through the instance's SMTP server:
 order it would have emailed (`journalctl -u bosco-staging-worker`).
 
 The sender is `mail.from` and replies go to `mail.replyTo`, by default
-`postmaster@boscofalconeria.it` and `oliveoil@boscofalconeria.it`. The SMTP
+`postmaster@boscofalconeria.it` and `oliveoil@boscofalconeria.it`. Replies to
+a letter written in the admin go to the address on the letter instead, which
+is its writer's login email unless they change it. The SMTP
 account must be allowed to send as the sender, and its domain's SPF and DKIM
 records should cover the SMTP server, or the emails end up as spam. The
 pages' `og:url` is the instance's `baseUrl`.
