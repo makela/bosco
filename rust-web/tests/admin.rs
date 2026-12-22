@@ -3214,6 +3214,14 @@ async fn user_id(db: &PgPool, email: &str) -> sqlx::Result<Uuid> {
 }
 
 /// An order of `name` with a pickup point
+/// Whether a page shows `text`, not counting attribute values: a random
+/// order id may well have a phone number's digits in it
+fn shows(page: &str, text: &str) -> bool {
+    page.split('"')
+        .step_by(2)
+        .any(|outside| outside.contains(text))
+}
+
 async fn order_at(db: &PgPool, name: &str, point: Option<Uuid>) -> sqlx::Result<Uuid> {
     let order = listed_order(db, name, "2026-02-01 12:00:00+00", 100, "").await?;
     sqlx::query("UPDATE orders SET pickup_point_id = $2 WHERE id = $1")
@@ -3452,7 +3460,7 @@ async fn the_packing_list(db: PgPool) -> TestResult {
         .split_once("<strong>Aalto, Bertta</strong>")
         .ok_or("no Bertta")?;
     assert!(
-        ainos.contains("<strong>Aalto, Aino</strong>") && !page.contains("040"),
+        ainos.contains("<strong>Aalto, Aino</strong>") && !shows(&page, "040"),
         "{ainos}"
     );
     assert!(
