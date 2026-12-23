@@ -3,7 +3,7 @@
 //! time, which was checked side by side; here, what they are like.
 
 use bosco_web::demo_data::{reset, seed_for};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use sqlx::PgPool;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -32,7 +32,7 @@ async fn resets_the_demo(db: PgPool) -> TestResult {
     sqlx::query("INSERT INTO users (email, password_hash) VALUES ('admin@demo.invalid', 'x')")
         .execute(&db)
         .await?;
-    let now: DateTime<Utc> = "2026-11-11T15:04:05Z".parse()?;
+    let now: Timestamp = "2026-11-11T15:04:05Z".parse()?;
     let orders = reset(&db, FIXTURES, seed_for(now), now).await?;
     assert!((100..130).contains(&orders), "{orders}");
     assert_eq!(

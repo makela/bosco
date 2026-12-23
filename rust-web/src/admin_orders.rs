@@ -27,7 +27,7 @@ use axum::extract::rejection::FormRejection;
 use axum::extract::{Form, Query, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use maud::{Markup, html};
 
 use crate::admin::{self, Crumb};
@@ -146,15 +146,16 @@ pub fn arrange(orders: Vec<ListedOrder>, filter: &Filter) -> Vec<ListedOrder> {
 
 /// IHP's `dateTime`: the time in UTC, which its scripts show in the
 /// browser's time zone
-pub fn date_time(at: DateTime<Utc>) -> Markup {
-    let micros = at.timestamp_subsec_micros();
+pub fn date_time(at: impl Into<Timestamp>) -> Markup {
+    let at = at.into();
+    let micros = at.subsec_microsecond();
     let fraction = if micros == 0 {
         String::new()
     } else {
         format!(".{micros:06}").trim_end_matches('0').to_string()
     };
-    let iso = format!("{}{fraction}Z", at.format("%Y-%m-%dT%H:%M:%S"));
-    html! { time class="date-time" datetime=(iso) { (at.format("%d.%m.%Y, %H:%M")) } }
+    let iso = format!("{}{fraction}Z", at.strftime("%Y-%m-%dT%H:%M:%S"));
+    html! { time class="date-time" datetime=(iso) { (at.strftime("%d.%m.%Y, %H:%M")) } }
 }
 
 /// The years to choose from, the one shown selected; choosing one sends
@@ -1058,7 +1059,10 @@ mod tests {
     fn order(first: &str, last: &str, billing: &str, price: i64, day: u32) -> ListedOrder {
         ListedOrder {
             id: Uuid::nil(),
-            ordered_at: format!("2026-01-{day:02}T12:00:00Z").parse().unwrap(),
+            ordered_at: format!("2026-01-{day:02}T12:00:00Z")
+                .parse::<Timestamp>()
+                .unwrap()
+                .into(),
             invoiced_at: None,
             paid_at: None,
             delivered_at: None,
@@ -1159,7 +1163,7 @@ mod tests {
 
     #[test]
     fn times_as_ihp_writes_them() {
-        let at = |text: &str| date_time(text.parse().unwrap()).into_string();
+        let at = |text: &str| date_time(text.parse::<Timestamp>().unwrap()).into_string();
         assert_eq!(
             at("2026-03-01T07:00:00Z"),
             r#"<time class="date-time" datetime="2026-03-01T07:00:00Z">01.03.2026, 07:00</time>"#

@@ -3,7 +3,8 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
+use jiff::tz::TimeZone;
+use jiff_sqlx::Timestamp;
 use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
@@ -45,11 +46,11 @@ pub struct Customer {
 
 #[derive(Debug, FromRow)]
 pub struct Order {
-    pub ordered_at: DateTime<Utc>,
-    pub invoiced_at: Option<DateTime<Utc>>,
-    pub paid_at: Option<DateTime<Utc>>,
-    pub delivered_at: Option<DateTime<Utc>>,
-    pub cancelled_at: Option<DateTime<Utc>>,
+    pub ordered_at: Timestamp,
+    pub invoiced_at: Option<Timestamp>,
+    pub paid_at: Option<Timestamp>,
+    pub delivered_at: Option<Timestamp>,
+    pub cancelled_at: Option<Timestamp>,
     #[sqlx(flatten)]
     pub customer: Customer,
 }
@@ -560,7 +561,7 @@ pub async fn payment_instruction(db: &PgPool) -> sqlx::Result<Option<String>> {
 pub struct User {
     pub id: Uuid,
     pub password_hash: String,
-    pub locked_at: Option<DateTime<Utc>>,
+    pub locked_at: Option<Timestamp>,
     pub failed_login_attempts: i32,
 }
 
@@ -602,7 +603,7 @@ pub async fn other_sessions(
     db: &PgPool,
     user: Uuid,
     session: Uuid,
-) -> sqlx::Result<Vec<DateTime<Utc>>> {
+) -> sqlx::Result<Vec<Timestamp>> {
     sqlx::query_scalar(
         "SELECT created_at FROM user_sessions WHERE user_id = $1 AND id <> $2
          AND created_at > NOW() - INTERVAL '30 days' ORDER BY created_at",
@@ -742,10 +743,10 @@ pub async fn admin_user(db: &PgPool, id: Uuid, session: Uuid) -> sqlx::Result<Op
 #[derive(Debug, Clone, FromRow)]
 pub struct ListedOrder {
     pub id: Uuid,
-    pub ordered_at: DateTime<Utc>,
-    pub invoiced_at: Option<DateTime<Utc>>,
-    pub paid_at: Option<DateTime<Utc>>,
-    pub delivered_at: Option<DateTime<Utc>>,
+    pub ordered_at: Timestamp,
+    pub invoiced_at: Option<Timestamp>,
+    pub paid_at: Option<Timestamp>,
+    pub delivered_at: Option<Timestamp>,
     pub first_name: String,
     pub last_name: String,
     pub reverse_name: String,
@@ -809,7 +810,7 @@ pub async fn order_years(db: &PgPool) -> sqlx::Result<std::ops::RangeInclusive<i
     )
     .fetch_one(db)
     .await?;
-    let now = chrono::Datelike::year(&Utc::now());
+    let now = i32::from(TimeZone::UTC.to_datetime(jiff::Timestamp::now()).year());
     Ok(first.unwrap_or(now)..=last.unwrap_or(now))
 }
 
@@ -818,8 +819,8 @@ pub async fn order_years(db: &PgPool) -> sqlx::Result<std::ops::RangeInclusive<i
 pub struct EmailJob {
     /// IHP's job status, e.g. `job_status_succeeded`
     pub status: String,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
     pub last_error: Option<String>,
 }
 
@@ -1082,7 +1083,7 @@ pub async fn privacy_notice_published(db: &PgPool) -> sqlx::Result<bool> {
         .await
 }
 
-pub async fn privacy_notice(db: &PgPool) -> sqlx::Result<Option<(String, DateTime<Utc>)>> {
+pub async fn privacy_notice(db: &PgPool) -> sqlx::Result<Option<(String, Timestamp)>> {
     sqlx::query_as(
         "SELECT text, published_at FROM privacy_notices ORDER BY published_at DESC, id LIMIT 1",
     )
@@ -1095,7 +1096,7 @@ pub async fn privacy_notice(db: &PgPool) -> sqlx::Result<Option<(String, DateTim
 pub struct Published {
     pub id: Uuid,
     pub text: String,
-    pub published_at: DateTime<Utc>,
+    pub published_at: Timestamp,
     /// Ordering is open: welcome messages only
     pub is_ordering_enabled: Option<bool>,
 }
@@ -1258,8 +1259,8 @@ pub struct AdminCustomer {
     pub name: String,
     pub address: String,
     /// Since when they get the newsletter, or when they last left it
-    pub subscribed_at: Option<DateTime<Utc>>,
-    pub unsubscribed_at: Option<DateTime<Utc>>,
+    pub subscribed_at: Option<Timestamp>,
+    pub unsubscribed_at: Option<Timestamp>,
 }
 
 /// One customer per name and email, A to Z by the last name, each one's
@@ -1464,7 +1465,7 @@ pub async fn catalog_producer(db: &PgPool, id: Uuid) -> sqlx::Result<Option<Cata
 /// A change of a product's or producer's text, and who made it
 #[derive(Debug, FromRow)]
 pub struct TextChange {
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     pub email: String,
     pub field_name: String,
     pub text_before: String,
@@ -1936,10 +1937,10 @@ pub struct CustomerRecord {
     /// As written before the name and address were split into their parts
     pub name: String,
     pub address: String,
-    pub created_at: DateTime<Utc>,
-    pub last_modified_at: DateTime<Utc>,
-    pub subscribed_at: Option<DateTime<Utc>>,
-    pub unsubscribed_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub last_modified_at: Timestamp,
+    pub subscribed_at: Option<Timestamp>,
+    pub unsubscribed_at: Option<Timestamp>,
 }
 
 /// An order of theirs, with what was in it and its emails
@@ -1947,11 +1948,11 @@ pub struct CustomerRecord {
 pub struct PersonOrder {
     pub id: Uuid,
     pub customer_id: Uuid,
-    pub ordered_at: DateTime<Utc>,
-    pub invoiced_at: Option<DateTime<Utc>>,
-    pub paid_at: Option<DateTime<Utc>>,
-    pub delivered_at: Option<DateTime<Utc>>,
-    pub cancelled_at: Option<DateTime<Utc>>,
+    pub ordered_at: Timestamp,
+    pub invoiced_at: Option<Timestamp>,
+    pub paid_at: Option<Timestamp>,
+    pub delivered_at: Option<Timestamp>,
+    pub cancelled_at: Option<Timestamp>,
     /// The pickup point's name
     pub pickup_point: Option<String>,
     /// Product, package, quantity and unit price in cents
@@ -1992,11 +1993,11 @@ pub async fn person_data(db: &PgPool, id: Uuid) -> sqlx::Result<PersonData> {
     type OrderRow = (
         Uuid,
         Uuid,
-        DateTime<Utc>,
-        Option<DateTime<Utc>>,
-        Option<DateTime<Utc>>,
-        Option<DateTime<Utc>>,
-        Option<DateTime<Utc>>,
+        Timestamp,
+        Option<Timestamp>,
+        Option<Timestamp>,
+        Option<Timestamp>,
+        Option<Timestamp>,
         Option<String>,
     );
     let rows: Vec<OrderRow> = sqlx::query_as(

@@ -325,7 +325,7 @@ pub async fn new(
     let blank = Published {
         id: Uuid::nil(),
         text,
-        published_at: chrono::Utc::now(),
+        published_at: jiff::Timestamp::now().into(),
         // A new welcome message opens ordering, unless unticked
         is_ordering_enabled: (kind == TextKind::Welcome).then_some(true),
     };
@@ -490,7 +490,7 @@ pub async fn create(
     let mut text = Published {
         id: Uuid::nil(),
         text: String::new(),
-        published_at: chrono::Utc::now(),
+        published_at: jiff::Timestamp::now().into(),
         is_ordering_enabled: (kind == TextKind::Welcome).then_some(false),
     };
     fill(kind, false, &mut text, &fields, &uri);

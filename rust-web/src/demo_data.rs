@@ -8,7 +8,10 @@
 //! the same seed and time give the same orders as there, and the tests can
 //! check them.
 
-use chrono::{DateTime, Datelike, NaiveDate, TimeDelta, Utc};
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp, ToSpan};
+use jiff_sqlx::ToSqlx;
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -25,11 +28,17 @@ const OLIVE_OILS: [Uuid; 2] = [
 /// How many ordering seasons the demo has: this one and the three before
 pub const SEASONS: usize = 4;
 
+/// `count` days of 24 hours
+pub const fn days(count: i64) -> SignedDuration {
+    SignedDuration::from_hours(24 * count)
+}
+
 /// A seed that changes every day, so each night's orders differ: the day's
 /// Modified Julian Day number
-pub fn seed_for(now: DateTime<Utc>) -> u64 {
-    let epoch = NaiveDate::from_ymd_opt(1858, 11, 17).expect("a date");
-    (now.date_naive() - epoch).num_days() as u64
+pub fn seed_for(now: Timestamp) -> u64 {
+    let today = TimeZone::UTC.to_datetime(now).date();
+    let epoch = Date::constant(1858, 11, 17);
+    (today.duration_since(epoch).as_hours() / 24) as u64
 }
 
 /// The INSERT statements of a pg_dump like Fixtures.sql. Its other
@@ -116,11 +125,11 @@ pub struct DemoLine {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DemoOrder {
     pub customer: DemoCustomer,
-    pub ordered_at: DateTime<Utc>,
-    pub invoiced_at: Option<DateTime<Utc>>,
-    pub paid_at: Option<DateTime<Utc>>,
-    pub delivered_at: Option<DateTime<Utc>>,
-    pub cancelled_at: Option<DateTime<Utc>>,
+    pub ordered_at: Timestamp,
+    pub invoiced_at: Option<Timestamp>,
+    pub paid_at: Option<Timestamp>,
+    pub delivered_at: Option<Timestamp>,
+    pub cancelled_at: Option<Timestamp>,
     pub lines: Vec<DemoLine>,
 }
 
@@ -186,10 +195,10 @@ impl Gen {
         chosen
     }
 
-    fn time_between(&mut self, start: DateTime<Utc>, end: DateTime<Utc>) -> DateTime<Utc> {
-        let seconds = ((end - start).num_milliseconds() as f64 / 1000.0).floor() as i64;
+    fn time_between(&mut self, start: Timestamp, end: Timestamp) -> Timestamp {
+        let seconds = end.duration_since(start).as_secs();
         let offset = self.int(0, seconds.max(1));
-        start + TimeDelta::seconds(offset)
+        start + SignedDuration::from_secs(offset)
     }
 }
 
@@ -221,21 +230,16 @@ pub fn season_prices(seed: u64, catalog: &[CatalogItem]) -> Vec<(Uuid, Vec<i32>)
 
 /// The time `years` years before, on the same day of the year, or the 28th
 /// for the 29th of February (`addGregorianYearsClip`)
-fn years_ago(years: i32, time: DateTime<Utc>) -> DateTime<Utc> {
-    let date = time.date_naive();
-    let year = date.year() - years;
-    let day = date
-        .with_year(year)
-        .or_else(|| NaiveDate::from_ymd_opt(year, date.month(), 28))
-        .expect("a date");
-    day.and_time(time.time()).and_utc()
+fn years_ago(years: i32, time: Timestamp) -> Timestamp {
+    let time = TimeZone::UTC.to_datetime(time) - years.years();
+    TimeZone::UTC.to_timestamp(time).expect("a time")
 }
 
 /// The orders of every season, oldest first. A season is the six weeks
 /// before this day of its year, so this season's newest orders are from
 /// the last few days and still waiting to be handled. The business grows,
 /// so later seasons have more orders, and regular customers come back.
-pub fn demo_orders(seed: u64, now: DateTime<Utc>, catalog: &[CatalogItem]) -> Vec<DemoOrder> {
+pub fn demo_orders(seed: u64, now: Timestamp, catalog: &[CatalogItem]) -> Vec<DemoOrder> {
     if catalog.is_empty() {
         return Vec::new();
     }
@@ -265,11 +269,11 @@ pub fn demo_orders(seed: u64, now: DateTime<Utc>, catalog: &[CatalogItem]) -> Ve
     let mut all = Vec::new();
     for age in (0..SEASONS).rev() {
         let end = if age == 0 {
-            now - TimeDelta::hours(1)
+            now - SignedDuration::from_hours(1)
         } else {
             years_ago(age as i32, now)
         };
-        let start = end - TimeDelta::days(42);
+        let start = end - days(42);
         let count = rng.int(0, 6) + (32 - 5 * age as i64);
         let returning: Vec<DemoCustomer> = regulars
             .iter()
@@ -308,9 +312,9 @@ pub fn demo_orders(seed: u64, now: DateTime<Utc>, catalog: &[CatalogItem]) -> Ve
 /// is cancelled too.
 fn states(
     rng: &mut Gen,
-    now: DateTime<Utc>,
+    now: Timestamp,
     customer: DemoCustomer,
-    ordered_at: DateTime<Utc>,
+    ordered_at: Timestamp,
     lines: Vec<DemoLine>,
 ) -> DemoOrder {
     let cancelled_early = rng.chance(0.04);
@@ -319,22 +323,22 @@ fn states(
     let pays = rng.chance(0.92);
     let pay_days = rng.int(1, 10);
     let delivery_days = rng.int(18, 35);
-    let after = |delta: TimeDelta, from: DateTime<Utc>| Some(from + delta).filter(|t| *t <= now);
+    let after = |delta: SignedDuration, from: Timestamp| Some(from + delta).filter(|t| *t <= now);
     let invoiced = if cancelled_early {
         None
     } else {
-        after(TimeDelta::hours(invoice_hours), ordered_at)
+        after(SignedDuration::from_hours(invoice_hours), ordered_at)
     };
     let paid = if pays {
-        invoiced.and_then(|t| after(TimeDelta::days(pay_days), t))
+        invoiced.and_then(|t| after(days(pay_days), t))
     } else {
         None
     };
-    let delivered = paid.and_then(|_| after(TimeDelta::days(delivery_days), ordered_at));
+    let delivered = paid.and_then(|_| after(days(delivery_days), ordered_at));
     let cancelled = if cancelled_early {
-        after(TimeDelta::days(cancel_days), ordered_at)
+        after(days(cancel_days), ordered_at)
     } else if paid.is_none() {
-        invoiced.and_then(|t| after(TimeDelta::days(30), t))
+        invoiced.and_then(|t| after(days(30), t))
     } else {
         None
     };
@@ -512,12 +516,7 @@ async fn insert_customer(tx: &mut sqlx::PgConnection, c: &DemoCustomer) -> sqlx:
 /// Empties the demo's data and fills it again, in one transaction. Logins
 /// are kept, so whoever is logged in stays logged in. Returns the number of
 /// orders made.
-pub async fn reset(
-    db: &PgPool,
-    fixtures: &str,
-    seed: u64,
-    now: DateTime<Utc>,
-) -> sqlx::Result<usize> {
+pub async fn reset(db: &PgPool, fixtures: &str, seed: u64, now: Timestamp) -> sqlx::Result<usize> {
     let mut tx = db.begin().await?;
     // Children before parents, for the foreign keys
     for sql in [
@@ -553,7 +552,7 @@ pub async fn reset(
     let orders = demo_orders(seed, now, &catalog);
     for order in &orders {
         // The earlier seasons are from before there were pickup points
-        let this_season = now - order.ordered_at < TimeDelta::days(60);
+        let this_season = now.duration_since(order.ordered_at) < days(60);
         let point = if order.customer.postal_code.starts_with('2') {
             turku
         } else {
@@ -566,11 +565,11 @@ pub async fn reset(
              VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
         )
         .bind(customer)
-        .bind(order.ordered_at)
-        .bind(order.invoiced_at)
-        .bind(order.paid_at)
-        .bind(order.delivered_at)
-        .bind(order.cancelled_at)
+        .bind(order.ordered_at.to_sqlx())
+        .bind(order.invoiced_at.map(ToSqlx::to_sqlx))
+        .bind(order.paid_at.map(ToSqlx::to_sqlx))
+        .bind(order.delivered_at.map(ToSqlx::to_sqlx))
+        .bind(order.cancelled_at.map(ToSqlx::to_sqlx))
         .bind(this_season.then_some(point))
         .fetch_one(&mut *tx)
         .await?;
@@ -621,11 +620,11 @@ mod tests {
 
     #[test]
     fn the_seed_is_the_days_number() {
-        let now: DateTime<Utc> = "2026-11-11T15:00:00Z".parse().unwrap();
+        let now: Timestamp = "2026-11-11T15:00:00Z".parse().unwrap();
         assert_eq!(seed_for(now), 61355);
         assert_eq!(
             years_ago(2, "2028-02-29T10:00:00Z".parse().unwrap()),
-            "2026-02-28T10:00:00Z".parse::<DateTime<Utc>>().unwrap()
+            "2026-02-28T10:00:00Z".parse::<Timestamp>().unwrap()
         );
     }
 }

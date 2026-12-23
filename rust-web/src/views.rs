@@ -71,7 +71,7 @@ pub fn layout(site: &Site, flash: Option<Flash>, title: Option<Text>, content: &
                         (content)
                     }
                     footer.site-footer {
-                        span { "© 2022–" (chrono::Utc::now().format("%Y")) " Bosco Falconeria" }
+                        span { "© 2022–" (jiff::Timestamp::now().strftime("%Y")) " Bosco Falconeria" }
                         @if site.privacy_link {
                             a href="/PrivacyNotice" { (t(Text::PrivacyNotice)) }
                         }
@@ -520,13 +520,13 @@ fn privacy_note(site: &Site) -> Markup {
 pub fn privacy_notice(
     site: &Site,
     text: &str,
-    published_at: Option<chrono::DateTime<chrono::Utc>>,
+    published_at: Option<jiff_sqlx::Timestamp>,
 ) -> Markup {
     let t = |text: Text| text.text(site.locale);
     html! {
         h1 { (t(Text::PrivacyNotice)) }
         @if let Some(at) = published_at {
-            p class="text-sm text-gray-600" { (t(Text::PrivacyUpdated)) " " (at.format("%d.%m.%Y")) }
+            p class="text-sm text-gray-600" { (t(Text::PrivacyUpdated)) " " (at.to_jiff().strftime("%d.%m.%Y")) }
         }
         div.privacy-notice { (markdown(text)) }
     }

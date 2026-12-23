@@ -16,6 +16,7 @@
 //! customers from before the address was split have only a street, or
 //! nothing.
 
+use jiff::Timestamp;
 use std::sync::Arc;
 
 use axum::extract::rejection::FormRejection;
@@ -663,8 +664,8 @@ fn data_path(id: Uuid, text: bool) -> String {
 }
 
 /// A time as the copy for the customer shows it, in UTC as stored
-fn utc(at: chrono::DateTime<chrono::Utc>) -> String {
-    at.format("%Y-%m-%d %H:%M UTC").to_string()
+fn utc(at: impl Into<Timestamp>) -> String {
+    at.into().strftime("%Y-%m-%d %H:%M UTC").to_string()
 }
 
 /// A section of what we have of them: a heading, and labelled values
@@ -674,8 +675,7 @@ type Section = (String, Vec<(&'static str, String)>);
 /// page and the text file: the copies of their details, their newsletter
 /// status in each, and their orders with their lines and emails
 fn data_sections(locale: crate::l10n::Locale, data: &db::PersonData) -> Vec<Section> {
-    let optional =
-        |at: Option<chrono::DateTime<chrono::Utc>>| at.map(utc).unwrap_or_else(|| "–".into());
+    let optional = |at: Option<jiff_sqlx::Timestamp>| at.map(utc).unwrap_or_else(|| "–".into());
     let mut sections = Vec::new();
     for (i, record) in data.records.iter().enumerate() {
         let c = &record.customer;
@@ -763,7 +763,7 @@ const ELSEWHERE: &str = "Not in the database, so not here: the server's technica
 
 /// The sections as plain text, to attach to the answer
 fn data_text(name: &str, sections: &[Section]) -> String {
-    let mut text = format!("What we have of {name}, {}\n", utc(chrono::Utc::now()));
+    let mut text = format!("What we have of {name}, {}\n", utc(Timestamp::now()));
     for (heading, fields) in sections {
         text.push_str(&format!("\n{heading}\n"));
         for (label, value) in fields {
@@ -796,7 +796,7 @@ pub async fn data(
     {
         let file = format!(
             "attachment; filename=\"customer-data-{}.txt\"",
-            chrono::Utc::now().format("%Y-%m-%d")
+            Timestamp::now().strftime("%Y-%m-%d")
         );
         return Ok((
             [

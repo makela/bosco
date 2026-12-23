@@ -10,7 +10,7 @@ use std::sync::Arc;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use chrono::Utc;
+use jiff::Timestamp;
 use maud::{Markup, html};
 use uuid::Uuid;
 
@@ -250,7 +250,7 @@ fn list(state: &AppState, view: &ListView) -> Markup {
             }
         }
         p {
-            "Orders of " (year) " not delivered yet, as of " (date_time(Utc::now())) "."
+            "Orders of " (year) " not delivered yet, as of " (date_time(Timestamp::now())) "."
             @if orders.is_empty() { " There are none." }
         }
         @if !orders.is_empty() {

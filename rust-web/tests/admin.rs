@@ -1010,10 +1010,9 @@ async fn the_buttons_mark_the_order(db: PgPool) -> TestResult {
     assert_eq!(jobs, 1);
 
     // A second press, e.g. from an old page, changes nothing
-    let paid_at: Option<chrono::DateTime<chrono::Utc>> =
-        sqlx::query_scalar("SELECT paid_at FROM orders")
-            .fetch_one(&db)
-            .await?;
+    let paid_at: Option<jiff_sqlx::Timestamp> = sqlx::query_scalar("SELECT paid_at FROM orders")
+        .fetch_one(&db)
+        .await?;
     let response = press(Method::POST, "UpdateMarkPaidOrder", &[]).await?;
     assert_eq!(location(&response), show);
     assert_eq!(
@@ -1022,10 +1021,9 @@ async fn the_buttons_mark_the_order(db: PgPool) -> TestResult {
             .as_deref(),
         Some("The order is already paid, or cancelled")
     );
-    let again: Option<chrono::DateTime<chrono::Utc>> =
-        sqlx::query_scalar("SELECT paid_at FROM orders")
-            .fetch_one(&db)
-            .await?;
+    let again: Option<jiff_sqlx::Timestamp> = sqlx::query_scalar("SELECT paid_at FROM orders")
+        .fetch_one(&db)
+        .await?;
     assert_eq!(again, paid_at);
     // A paid order isn't cancelled
     let response = press(Method::POST, "DeleteCancelOrder", &[("_method", "DELETE")]).await?;

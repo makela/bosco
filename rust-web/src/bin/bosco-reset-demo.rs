@@ -31,7 +31,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .max_connections(1)
         .connect(&database_url)
         .await?;
-    let now = chrono::Utc::now();
+    let now = jiff::Timestamp::now();
     let count = reset(&db, &fixtures, seed_for(now), now).await?;
     println!("Reset the demo: {count} orders");
     Ok(())

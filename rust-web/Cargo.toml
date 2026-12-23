@@ -11,18 +11,20 @@ default-run = "bosco-web"
 aes = "0.9"
 axum = "0.8.1"
 base64 = "0.23"
-chrono = { version = "0.4.39", default-features = false, features = ["std", "clock"] }
 bcrypt = { version = "0.19.3", default-features = false, features = ["std"] }
 ctr = "0.10"
 getrandom = "0.4"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+# Times are shown in UTC, so no time zones
+jiff = { version = "1.1.1", default-features = false, features = ["std"] }
+jiff-sqlx = { version = "1.0.0", default-features = false, features = ["postgres"] }
 lettre = { version = "0.11.23", default-features = false, features = ["builder", "smtp-transport", "sendmail-transport", "tokio1-rustls-tls", "hostname", "pool"] }
 maud = { version = "0.27.0", features = ["axum"] }
 mime_guess = "2"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 regex = "1"
 sha2 = "0.11"
-sqlx = { version = "0.9.0", features = ["runtime-tokio", "postgres", "uuid", "chrono"] }
+sqlx = { version = "0.9.0", features = ["runtime-tokio", "postgres", "uuid"] }
 subtle = "2"
 threefish = "0.6"
 tokio = { version = "1.43", features = ["rt-multi-thread", "macros", "signal"] }

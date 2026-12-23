@@ -202,7 +202,7 @@ mod tests {
         };
         Invoice {
             order: Order {
-                ordered_at: chrono::DateTime::UNIX_EPOCH,
+                ordered_at: jiff::Timestamp::UNIX_EPOCH.into(),
                 invoiced_at: None,
                 paid_at: None,
                 delivered_at: None,

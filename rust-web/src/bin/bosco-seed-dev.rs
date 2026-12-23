@@ -14,8 +14,12 @@
 use std::env;
 
 use bosco_web::db::{NewCustomer, Roles};
+use bosco_web::demo_data::days;
 use bosco_web::{db, password};
-use chrono::{DateTime, Datelike, NaiveDate, TimeDelta, Utc};
+use jiff::Timestamp;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use jiff_sqlx::ToSqlx;
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -120,7 +124,7 @@ fn chocolate(name: &'static str, n: i32) -> Item {
 /// orders keep their prices
 struct SeedOrder {
     person: Person,
-    ordered_at: DateTime<Utc>,
+    ordered_at: Timestamp,
     items: Vec<Item>,
     invoiced: Option<i64>,
     paid: Option<i64>,
@@ -129,23 +133,21 @@ struct SeedOrder {
     price_factor: f64,
 }
 
-fn seed_orders(now: DateTime<Utc>) -> Vec<SeedOrder> {
-    let this_year = now.year();
+fn seed_orders(now: Timestamp) -> Vec<SeedOrder> {
+    let this_year = TimeZone::UTC.to_datetime(now).year();
     // Ordered on that day of the year `years_ago` years ago, at 16:00 UTC
-    let old = |years_ago: i32,
-               month: u32,
-               day: u32,
+    let old = |years_ago: i16,
+               month: i8,
+               day: i8,
                person: Person,
                items: Vec<Item>,
                invoiced,
                paid,
                delivered| SeedOrder {
         person,
-        ordered_at: NaiveDate::from_ymd_opt(this_year - years_ago, month, day)
-            .expect("a date")
-            .and_hms_opt(16, 0, 0)
-            .expect("a time")
-            .and_utc(),
+        ordered_at: TimeZone::UTC
+            .to_timestamp(Date::constant(this_year - years_ago, month, day).at(16, 0, 0, 0))
+            .expect("a time"),
         items,
         invoiced,
         paid,
@@ -156,7 +158,7 @@ fn seed_orders(now: DateTime<Utc>) -> Vec<SeedOrder> {
     let recent =
         |days_ago: i64, person: Person, items: Vec<Item>, invoiced, paid, delivered| SeedOrder {
             person,
-            ordered_at: now - TimeDelta::days(days_ago),
+            ordered_at: now - days(days_ago),
             items,
             invoiced,
             paid,
@@ -364,14 +366,14 @@ async fn create_order(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (name, phone, address) = order.person;
     let customer = create_customer(tx, name, phone, address).await?;
-    let after = |days: Option<i64>| days.map(|d| order.ordered_at + TimeDelta::days(d));
+    let after = |count: Option<i64>| count.map(|n| (order.ordered_at + days(n)).to_sqlx());
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO orders (customer_id, ordered_at, invoiced_at, paid_at, delivered_at, cancelled_at,
                              pickup_point_id)
          VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
     )
     .bind(customer)
-    .bind(order.ordered_at)
+    .bind(order.ordered_at.to_sqlx())
     .bind(after(order.invoiced))
     .bind(after(order.paid))
     .bind(after(order.delivered))
@@ -442,7 +444,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .into(),
         );
     }
-    let now = Utc::now();
+    let now = Timestamp::now();
     let mut tx = db.begin().await?;
     let welcome: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM welcome_messages")
         .fetch_one(&mut *tx)
@@ -464,7 +466,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let (helsinki, turku) = db::create_example_pickup_points(&mut tx).await?;
     for order in seed_orders(now) {
-        let this_season = now - order.ordered_at < TimeDelta::days(60);
+        let this_season = now.duration_since(order.ordered_at) < days(60);
         let point = if order.person.2.2 == "Turku" {
             turku
         } else {

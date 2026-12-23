@@ -22,7 +22,7 @@ use axum::extract::rejection::FormRejection;
 use axum::extract::{Form, Query, State};
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
-use chrono::{DateTime, Utc};
+use jiff_sqlx::Timestamp;
 use maud::{DOCTYPE, Markup, html};
 
 use crate::db::{self, AdminUser, Roles};
@@ -413,7 +413,7 @@ fn is_demo_login(user: &AdminUser) -> bool {
 /// `Admin/View/Static/Welcome.hs`: the links the user's roles allow, and
 /// when the user is also logged in on other browsers, since when
 /// (`other_sessions`, oldest first)
-fn welcome_page(user: &AdminUser, other_sessions: &[DateTime<Utc>]) -> Markup {
+fn welcome_page(user: &AdminUser, other_sessions: &[Timestamp]) -> Markup {
     // A demo's logins have no password to change
     let demo_user = is_demo_login(user);
     html! {
