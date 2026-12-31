@@ -344,15 +344,17 @@ The newsletter form asks for a confirmation (double opt-in): a sign-up
 waits in `newsletter_signups` until its owner opens the link the worker
 emails them (to `baseUrl`/ConfirmNewsletter) and presses its button; then
 the customer is on the newsletter. Unconfirmed sign-ups are deleted after a
-week. A demo, which sends no emails, subscribes at once. The order form's
+week. As anyone can type another's address there, one address gets a
+confirmation a day at most, the email doesn't have the name typed, and at most
+30 go in an hour; the rest wait. One that fails is tried again for two days. A demo, which sends no emails, subscribes at once. The order form's
 newsletter box needs no confirmation: the address is the customer's own,
 for news of products like those they bought.
 
 For someone who asks what we have of them, a customer's page has
 *Everything we have of them*: every saved copy of the details with their
 email (each order saves the customer again), with its newsletter status,
-their orders with their products, totals, steps and emails, and the
-newsletters sent to them. It downloads as a text file to send them.
+their orders with their products, totals, steps and emails, the
+newsletters sent to them, and a sign-up not confirmed yet. It downloads as a text file to send them.
 
 For someone who asks to be erased sooner, a customer's page in the admin
 has *Erase their details*: it deletes their rows without orders (every row

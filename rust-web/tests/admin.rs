@@ -2790,6 +2790,11 @@ async fn a_customer_who_asks_is_erased(db: PgPool) -> TestResult {
 
     let show = format!("/admin/ShowCustomer?customerId={ordered}");
     let page = text(send(&app, Method::GET, &show, &boss, &[]).await?).await?;
+    let data = bosco_web::db::person_data(&db, ordered).await?;
+    let [signup] = &data.signups[..] else {
+        panic!("one sign-up: {:?}", data.signups)
+    };
+    assert_eq!(signup.email, "Eeva@Example.com");
     let erase = format!("/admin/EraseCustomer?customerId={ordered}");
     assert!(page.contains(&format!(r#"href="{}""#, erase.replace('&', "&amp;"))));
     let form = text(send(&app, Method::GET, &erase, &boss, &[]).await?).await?;
@@ -4201,5 +4206,29 @@ async fn a_letter_to_those_waiting_for_their_order(db: PgPool) -> TestResult {
             .await?;
     assert_eq!(queued, ["t@example.com", "late@example.com"]);
     assert!(!bosco_web::db::delete_pickup_point(&db, points[1]).await?);
+    Ok(())
+}
+
+/// The letters' record of a deleted customer goes with them, unless another
+/// row has the same address
+#[sqlx::test(migrations = false)]
+async fn a_deleted_customers_letters_go_too(db: PgPool) -> TestResult {
+    admin(&db).await?;
+    let one = customer_ordering(&db, "Eeva", "eeva@example.com", "subscribed", None).await?;
+    let two = customer_ordering(&db, "Eeva", "EEVA@example.com", "", None).await?;
+    sqlx::query(
+        "WITH letter AS (INSERT INTO newsletters (subject, text) VALUES ('a', 'b') RETURNING id)
+         INSERT INTO newsletter_emails (newsletter_id, email)
+         SELECT id, unnest(ARRAY['eeva@example.com', 'ilkka@example.com']) FROM letter",
+    )
+    .execute(&db)
+    .await?;
+    for (id, left) in [(one, 2), (two, 1)] {
+        assert!(bosco_web::db::delete_customer(&db, id).await?);
+        let emails: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM newsletter_emails")
+            .fetch_one(&db)
+            .await?;
+        assert_eq!(emails, left);
+    }
     Ok(())
 }

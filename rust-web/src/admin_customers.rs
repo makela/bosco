@@ -690,6 +690,18 @@ fn data_sections(locale: crate::l10n::Locale, data: &db::PersonData) -> Vec<Sect
         }
         sections.push((format!("Order {}", order.id), fields));
     }
+    for signup in &data.signups {
+        sections.push((
+            "Newsletter sign-up, not confirmed".into(),
+            vec![
+                ("Signed up", utc(signup.created_at)),
+                ("First name", signup.first_name.clone()),
+                ("Last name", signup.last_name.clone()),
+                ("Email", signup.email.clone()),
+                ("Confirmation emailed", optional(signup.sent_at)),
+            ],
+        ));
+    }
     for sent in &data.newsletters {
         let mut fields = vec![
             ("To", sent.email.clone()),

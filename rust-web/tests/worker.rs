@@ -134,6 +134,8 @@ async fn emails_a_newsletter_sign_ups_confirmation_link(db: PgPool) -> TestResul
         panic!("one email")
     };
     assert_eq!(envelope.to()[0].to_string(), "uutiset@example.com");
+    // The name could be anything, written to a stranger
+    assert!(!message.contains("Tilaaja"), "{message}");
     // Quoted-printable, as mail programs decode it
     let message = message
         .replace("=\r\n", "")
@@ -167,6 +169,26 @@ async fn emails_a_newsletter_sign_ups_confirmation_link(db: PgPool) -> TestResul
         .execute(&db)
         .await?;
     assert!(failing.confirm_next_signup().await?);
+    // then after longer and longer, for two days
+    let again = |attempts: i32, minutes: i32| {
+        let (db, failing) = (&db, &failing);
+        async move {
+            sqlx::query(
+                "UPDATE newsletter_signups SET attempts = $1,
+                     tried_at = NOW() - make_interval(mins => $2) WHERE sent_at IS NULL",
+            )
+            .bind(attempts)
+            .bind(minutes)
+            .execute(db)
+            .await?;
+            failing.confirm_next_signup().await
+        }
+    };
+    assert!(!again(2, 1).await?);
+    assert!(again(2, 3).await?);
+    assert!(!again(9, 11 * 60).await?);
+    assert!(again(9, 12 * 60 + 1).await?);
+    assert!(!again(10, 24 * 60).await?, "given up");
 
     // A week later the sign-ups go
     sqlx::query("UPDATE newsletter_signups SET created_at = NOW() - interval '7 days 1 minute'")
@@ -374,6 +396,34 @@ async fn minutes_later(db: &PgPool, minutes: i32) -> sqlx::Result<()> {
         .map(drop)
 }
 
+/// A script that signs up address after address doesn't get them all emailed
+#[sqlx::test(migrations = false)]
+async fn only_so_many_sign_ups_are_emailed_in_an_hour(db: PgPool) -> TestResult {
+    shop(&db).await?;
+    for i in 0..=db::SIGNUPS_PER_HOUR {
+        let customer = NewCustomer {
+            first_name: "Uutis".into(),
+            email: format!("{i}@example.com"),
+            ..NewCustomer::default()
+        };
+        // The second within a day isn't taken
+        db::create_signup(&db, &customer).await?;
+        db::create_signup(&db, &customer).await?;
+    }
+    let stub = AsyncStubTransport::new_ok();
+    let sender = worker(&db, Mailer::Stub(stub.clone()));
+    let all = usize::try_from(db::SIGNUPS_PER_HOUR)?;
+    while sender.confirm_next_signup().await? {}
+    assert_eq!(stub.messages().await.len(), all);
+    // The last one's turn comes
+    sqlx::query("UPDATE newsletter_signups SET tried_at = tried_at - interval '61 minutes'")
+        .execute(&db)
+        .await?;
+    while sender.confirm_next_signup().await? {}
+    assert_eq!(stub.messages().await.len(), all + 1);
+    Ok(())
+}
+
 #[sqlx::test(migrations = false)]
 async fn each_reader_gets_the_newsletter_with_their_own_link(db: PgPool) -> TestResult {
     shop(&db).await?;
@@ -555,6 +605,12 @@ async fn a_year_later_only_the_newsletters_numbers_are_left(db: PgPool) -> TestR
 async fn a_letter_about_the_orders_goes_to_those_still_waiting(db: PgPool) -> TestResult {
     let product = shop(&db).await?;
     let first = order(&db, &product).await?;
+    // One of an earlier season, never marked as delivered, brings no letter
+    let forgotten = order(&db, &product).await?;
+    sqlx::query("UPDATE orders SET ordered_at = NOW() - interval '2 years' WHERE id = $1")
+        .bind(forgotten)
+        .execute(&db)
+        .await?;
     let user: Uuid = sqlx::query_scalar(
         "INSERT INTO users (email, password_hash) VALUES ('boss@example.com', 'x') RETURNING id",
     )
@@ -584,10 +640,29 @@ async fn a_letter_about_the_orders_goes_to_those_still_waiting(db: PgPool) -> Te
                 .bind(first)
                 .execute(&db)
                 .await?;
+        } else {
+            // A new season's first order doesn't stop the letter
+            let next = order(&db, &product).await?;
+            sqlx::query(
+                "UPDATE orders SET ordered_at = NOW() + interval '1 year', delivered_at = NOW()
+                 WHERE id = $1",
+            )
+            .bind(next)
+            .execute(&db)
+            .await?;
         }
         minutes_later(&db, 60).await?;
         assert!(sender.send_next_newsletter().await?);
         assert_eq!(stub.messages().await.len(), 1);
+        sqlx::query("DELETE FROM email_order_jobs")
+            .execute(&db)
+            .await?;
+        sqlx::query("DELETE FROM ordered_products WHERE order_id IN (SELECT id FROM orders WHERE ordered_at > NOW())")
+            .execute(&db)
+            .await?;
+        sqlx::query("DELETE FROM orders WHERE ordered_at > NOW()")
+            .execute(&db)
+            .await?;
     }
     let message = stub.messages().await[0].1.clone();
     assert!(message.contains("you have ordered"), "{message}");

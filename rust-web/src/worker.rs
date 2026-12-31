@@ -129,6 +129,18 @@ pub struct Worker {
     pub newsletters_per_hour: u32,
 }
 
+/// An email's error for the log without the address, which mail servers
+/// repeat in their answers. The admin sees it whole.
+fn without_address(error: &str, address: &str) -> String {
+    let address = address.trim();
+    if address.is_empty() {
+        return error.to_string();
+    }
+    error
+        .replace(address, "(address)")
+        .replace(&address.to_lowercase(), "(address)")
+}
+
 /// What became of a job
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -275,7 +287,9 @@ impl Worker {
             signup.id
         );
         let sent = if let Mailer::Off = self.mailer {
-            tracing::info!(signup = %signup.id, "Emails are off for this instance: not sending a sign-up's confirmation");
+            tracing::info!(
+                "Emails are off for this instance: not sending a sign-up's confirmation"
+            );
             Ok(())
         } else {
             match newsletter_confirmation(&self.addresses, self.locale, &signup, &link) {
@@ -283,10 +297,12 @@ impl Worker {
                 Err(error) => Err(error),
             }
         };
+        // The id is the link's code, so it isn't logged
         match &sent {
-            Ok(()) => tracing::info!(signup = %signup.id, "sent a newsletter confirmation"),
+            Ok(()) => tracing::info!("sent a newsletter confirmation"),
             Err(error) => {
-                tracing::warn!(signup = %signup.id, "a newsletter confirmation failed: {error}");
+                let error = without_address(error, &signup.email);
+                tracing::warn!("a newsletter confirmation failed: {error}");
             }
         }
         db::signup_tried(&self.db, signup.id, sent.err().as_deref()).await?;
@@ -301,9 +317,7 @@ impl Worker {
         else {
             return Ok(false);
         };
-        if !email.is_test
-            && !newsletters::is_recipient(&self.db, email.audience(), &email.email).await?
-        {
+        if !email.is_test && !newsletters::is_recipient(&self.db, &email).await? {
             newsletters::drop_email(&self.db, email.id).await?;
             return Ok(true);
         }
@@ -319,7 +333,10 @@ impl Worker {
         // The id is the link's code, so it isn't logged
         match &sent {
             Ok(()) => tracing::info!(test = email.is_test, "sent a newsletter's email"),
-            Err(error) => tracing::warn!("a newsletter's email failed: {error}"),
+            Err(error) => {
+                let error = without_address(error, &email.email);
+                tracing::warn!("a newsletter's email failed: {error}");
+            }
         }
         newsletters::tried(&self.db, email.id, sent.err().as_deref()).await?;
         Ok(true)
@@ -432,3 +449,20 @@ $BODY$ language plpgsql;
 EXCEPTION
     WHEN SQLSTATE 'XX000' THEN null; -- 'tuple concurrently updated': another connection installed it first
 END; $$"#;
+
+#[cfg(test)]
+mod tests {
+    use super::without_address;
+
+    #[test]
+    fn the_log_doesnt_have_the_address() {
+        assert_eq!(
+            without_address(
+                "550 <Anna@example.com>: anna@example.com unknown",
+                " Anna@example.com"
+            ),
+            "550 <(address)>: (address) unknown"
+        );
+        assert_eq!(without_address("timed out", ""), "timed out");
+    }
+}

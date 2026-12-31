@@ -488,12 +488,17 @@ pub struct Signup {
 
 /// How long a sign-up's link works; then the sign-up is deleted
 pub const SIGNUP_DAYS: i32 = 7;
-/// Tries of a sign-up's email, as of an order's
+/// Tries of a sign-up's email, over two days, see `next_signup`
 const SIGNUP_ATTEMPTS: i32 = 10;
+/// Sign-ups emailed in an hour at most. Anyone can have the form send an
+/// email to any address, so a script mustn't get the sending account blocked,
+/// which sends the orders too. The rest wait; the confirmed ones, whose rows
+/// are gone, don't count.
+pub const SIGNUPS_PER_HOUR: i32 = 30;
 
 /// A sign-up to confirm, for the worker to email, unless the same address
-/// signed up in the last 10 minutes (a second press, or someone sending the
-/// form for another again and again). The worker is woken as for an order.
+/// signed up in the last day (a second press, or someone sending the form
+/// for another again and again). The worker is woken as for an order.
 pub async fn create_signup(db: &PgPool, customer: &NewCustomer) -> sqlx::Result<()> {
     let mut tx = db.begin().await?;
     let inserted = sqlx::query(
@@ -502,7 +507,7 @@ pub async fn create_signup(db: &PgPool, customer: &NewCustomer) -> sqlx::Result<
          WHERE NOT EXISTS (
              SELECT 1 FROM newsletter_signups
              WHERE lower(trim(email)) = lower(trim($3))
-               AND created_at > NOW() - interval '10 minutes')",
+               AND created_at > NOW() - interval '1 day')",
     )
     .bind(&customer.first_name)
     .bind(&customer.last_name)
@@ -517,8 +522,10 @@ pub async fn create_signup(db: &PgPool, customer: &NewCustomer) -> sqlx::Result<
     tx.commit().await
 }
 
-/// The next sign-up whose email is due: not sent, tried fewer than 10
-/// times, at least 30 seconds after the last try. Its try is counted.
+/// The next sign-up whose email is due, if one may go this hour: not sent,
+/// and tried fewer than 10 times: again after 30 seconds, then after four
+/// times as long each time, at most 12 hours, so for two days in all, over a
+/// longer fault too. Its try is counted.
 pub async fn next_signup(db: &PgPool) -> sqlx::Result<Option<Signup>> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "UPDATE newsletter_signups SET attempts = attempts + 1, tried_at = NOW()
@@ -526,7 +533,10 @@ pub async fn next_signup(db: &PgPool) -> sqlx::Result<Option<Signup>> {
              SELECT id FROM newsletter_signups
              WHERE sent_at IS NULL AND attempts < {SIGNUP_ATTEMPTS}
                AND created_at > NOW() - interval '{SIGNUP_DAYS} days'
-               AND (tried_at IS NULL OR tried_at < NOW() - interval '30 seconds')
+               AND (tried_at IS NULL OR tried_at < NOW()
+                    - LEAST(interval '30 seconds' * 4 ^ (attempts - 1), interval '12 hours'))
+               AND (SELECT COUNT(*) FROM newsletter_signups
+                    WHERE tried_at > NOW() - interval '1 hour') < {SIGNUPS_PER_HOUR}
              ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
          RETURNING id, first_name, last_name, email"
     )))
@@ -1428,17 +1438,30 @@ pub async fn update_customer(db: &PgPool, id: Uuid, customer: &NewCustomer) -> s
     .map(drop)
 }
 
-/// Deletes a customer without orders; false (and nothing deleted) if they
-/// have any
+/// Deletes a customer without orders, and the newsletters' emails to them
+/// unless another customer has the same address; false (and nothing deleted)
+/// if they have any orders
 pub async fn delete_customer(db: &PgPool, id: Uuid) -> sqlx::Result<bool> {
-    let deleted = sqlx::query(
+    let mut tx = db.begin().await?;
+    let deleted: Option<String> = sqlx::query_scalar(
         "DELETE FROM customers WHERE id = $1
-           AND NOT EXISTS (SELECT 1 FROM orders WHERE customer_id = $1)",
+           AND NOT EXISTS (SELECT 1 FROM orders WHERE customer_id = $1)
+         RETURNING email",
     )
     .bind(id)
-    .execute(db)
+    .fetch_optional(&mut *tx)
     .await?;
-    Ok(deleted.rows_affected() == 1)
+    let Some(email) = deleted else {
+        return Ok(false);
+    };
+    let left: Vec<String> = sqlx::query_scalar("SELECT email FROM customers")
+        .fetch_all(&mut *tx)
+        .await?;
+    if !left.iter().any(|other| same_email(other, &email)) {
+        crate::newsletters::erase(&mut tx, &[email]).await?;
+    }
+    tx.commit().await?;
+    Ok(true)
 }
 
 /// An email as the newsletter compares them: trimmed and in lower case, in
@@ -2061,6 +2084,19 @@ pub struct PersonData {
     pub records: Vec<CustomerRecord>,
     pub orders: Vec<PersonOrder>,
     pub newsletters: Vec<crate::newsletters::SentTo>,
+    /// Sign-ups waiting for their confirmation
+    pub signups: Vec<PendingSignup>,
+}
+
+/// A newsletter sign-up not confirmed yet, without its link's code
+#[derive(Debug, FromRow)]
+pub struct PendingSignup {
+    pub first_name: String,
+    pub last_name: String,
+    pub email: String,
+    pub created_at: Timestamp,
+    /// When its confirmation was emailed
+    pub sent_at: Option<Timestamp>,
 }
 
 pub async fn person_data(db: &PgPool, id: Uuid) -> sqlx::Result<PersonData> {
@@ -2138,10 +2174,18 @@ pub async fn person_data(db: &PgPool, id: Uuid) -> sqlx::Result<PersonData> {
         .map(|record| record.customer.email.clone())
         .collect();
     let newsletters = crate::newsletters::sent_to(&mut conn, &emails).await?;
+    let mut signups: Vec<PendingSignup> = sqlx::query_as(
+        "SELECT first_name, last_name, email, created_at, sent_at
+         FROM newsletter_signups WHERE trim(email) <> '' ORDER BY created_at, id",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    signups.retain(|signup| emails.iter().any(|email| same_email(email, &signup.email)));
     Ok(PersonData {
         records,
         orders,
         newsletters,
+        signups,
     })
 }
 

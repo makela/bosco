@@ -105,6 +105,8 @@ pub struct DueEmail {
     pickup_point_id: Option<Uuid>,
     /// Where replies go, see `Newsletter::reply_to`
     pub reply_to: Option<String>,
+    /// When the letter was sent to them, to wait for its turn
+    created_at: Timestamp,
 }
 
 impl DueEmail {
@@ -195,27 +197,28 @@ pub(crate) async fn readers_in(conn: &mut PgConnection) -> sqlx::Result<Vec<Stri
 }
 
 /// The orders waiting for their delivery `o`, of the customers `c`, at the
-/// pickup point $1 or anywhere; and unless $2, only of the latest season: the
-/// year of the newest order, in UTC, as the admin counts the years. So in
-/// January a letter still goes to those who ordered in December, and an old
-/// order never marked as delivered doesn't count.
+/// pickup point $1 or anywhere; only of the latest season: the year of the
+/// newest order, in UTC, as the admin counts the years, so an old order never
+/// marked as delivered doesn't count. At the time $2, if given: a letter goes
+/// on to those it was sent to also after a new season's first order.
 const WAITING: &str = "orders o JOIN customers c ON c.id = o.customer_id
     WHERE o.cancelled_at IS NULL AND o.delivered_at IS NULL
       AND ($1::uuid IS NULL OR o.pickup_point_id = $1)
-      AND ($2 OR date_trunc('year', o.ordered_at AT TIME ZONE 'UTC') =
+      AND date_trunc('year', o.ordered_at AT TIME ZONE 'UTC') =
           (SELECT date_trunc('year', max(ordered_at) AT TIME ZONE 'UTC')
-           FROM orders WHERE cancelled_at IS NULL))";
+           FROM orders WHERE cancelled_at IS NULL
+             AND ($2::timestamptz IS NULL OR ordered_at <= $2))";
 
 async fn orderers_in(
     conn: &mut PgConnection,
     point: Option<Uuid>,
-    any_year: bool,
+    at: Option<Timestamp>,
 ) -> sqlx::Result<Vec<String>> {
     let emails: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT c.email FROM {WAITING} ORDER BY o.ordered_at, o.id"
     )))
     .bind(point)
-    .bind(any_year)
+    .bind(at)
     .fetch_all(conn)
     .await?;
     Ok(each_once(emails))
@@ -225,7 +228,7 @@ async fn orderers_in(
 async fn recipients_in(conn: &mut PgConnection, to: Audience) -> sqlx::Result<Vec<String>> {
     match to {
         Audience::Readers => readers_in(conn).await,
-        Audience::Orderers(point) => orderers_in(conn, point, false).await,
+        Audience::Orderers(point) => orderers_in(conn, point, None).await,
     }
 }
 
@@ -474,7 +477,7 @@ pub async fn next_email(db: &PgPool, per_hour: u32) -> sqlx::Result<Option<DueEm
              ORDER BY e.is_test DESC, e.tried_at NULLS FIRST, e.created_at, lower(e.email)
              LIMIT 1 FOR UPDATE OF e SKIP LOCKED)
          RETURNING newsletter_emails.id, email, is_test, subject, text, to_orderers,
-                   pickup_point_id, reply_to"
+                   pickup_point_id, reply_to, newsletter_emails.created_at"
     )))
     .bind(MAX_ATTEMPTS)
     .bind(RETRY_MINUTES)
@@ -498,16 +501,17 @@ pub async fn next_in(db: &PgPool, per_hour: u32) -> sqlx::Result<Option<f64>> {
     .await
 }
 
-/// Whether the address still gets the letter: is on the newsletter, or has an
-/// order waiting. Of any year, as a new year's first order must not leave out
-/// those whose turn comes after it.
-pub async fn is_recipient(db: &PgPool, to: Audience, email: &str) -> sqlx::Result<bool> {
+/// Whether the email's reader still gets it: is on the newsletter, or has an
+/// order waiting, of the season it was sent in
+pub async fn is_recipient(db: &PgPool, email: &DueEmail) -> sqlx::Result<bool> {
     let mut conn = db.acquire().await?;
-    let now = match to {
+    let now = match email.audience() {
         Audience::Readers => readers_in(&mut conn).await?,
-        Audience::Orderers(point) => orderers_in(&mut conn, point, true).await?,
+        Audience::Orderers(point) => orderers_in(&mut conn, point, Some(email.created_at)).await?,
     };
-    Ok(now.iter().any(|reader| db::same_email(reader, email)))
+    Ok(now
+        .iter()
+        .any(|reader| db::same_email(reader, &email.email)))
 }
 
 /// The email went (`error` None), or failed

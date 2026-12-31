@@ -341,8 +341,8 @@ pub async fn update(
     Ok(to_list(&state, session, "Pickup point updated"))
 }
 
-/// Deletes a point, unless it has orders, also cancelled ones: then it's
-/// closed instead
+/// Deletes a point, unless it has orders, also cancelled ones, or a letter
+/// is to those who ordered there: then it's closed instead
 pub async fn delete(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -364,7 +364,7 @@ pub async fn delete(
         session.set_text(
             FLASH_ERROR,
             &format!(
-                "Pickup point “{}” cannot be deleted because it has orders. Close it instead.",
+                "Pickup point “{}” cannot be deleted because it has orders or letters. Close it instead.",
                 point.name
             ),
         );

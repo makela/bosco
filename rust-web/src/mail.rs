@@ -99,9 +99,9 @@ pub fn newsletter_confirmation(
     link: &str,
 ) -> Result<Message, String> {
     let t = |text: Text| text.text(locale);
-    let name = words(&[&signup.first_name, &signup.last_name]);
     let to = Mailbox::new(
-        (!name.is_empty()).then_some(name),
+        // Not the name: whoever typed it may be writing to a stranger
+        None,
         signup
             .email
             .trim()
